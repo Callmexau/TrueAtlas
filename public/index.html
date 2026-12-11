@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Atlas — Assistant vocal</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="hud-grid"></div>
+  <div class="hud-vignette"></div>
+
+  <div class="modal-backdrop hidden" id="securityCodeModal">
+    <section class="modal security-code-modal" role="dialog" aria-modal="true" aria-labelledby="securityCodeTitle">
+      <header class="modal-header">
+        <h2 id="securityCodeTitle">ACCÈS AUX PARAMÈTRES</h2>
+      </header>
+      <p class="security-code-help">Saisissez votre code de sécurité. Configurez-le dans <code>ATLAS_SECURITY_CODE</code> du fichier <code>.env</code> (11 caractères minimum) si ce n’est pas encore fait.</p>
+      <form class="security-code-form" id="securityCodeForm">
+        <label for="securityCodeInput">Code de sécurité</label>
+        <input id="securityCodeInput" type="password" minlength="11" maxlength="128" autocomplete="current-password" required />
+        <p id="securityCodeStatus" role="status" aria-live="polite"></p>
+        <div class="security-code-actions">
+          <button class="btn-ghost" id="btnCancelSecurityCode" type="button">ANNULER</button>
+          <button class="btn-primary" type="submit">DÉVERROUILLER</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Top Tactical Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-emblem">
+        <div class="brand-dot" id="connDot"></div>
+      </div>
+      <div>
+        <h1>Atlas</h1>
+        <p class="subtitle">ASSISTANT DE TRAITEMENT LOGIQUE ET D'ANALYSE STRATÉGIQUE</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="hud-clock" id="hudClock">--:--:--</div>
+      <button class="btn-ghost btn-icon hands-free-toggle" id="btnHandsFree" type="button" aria-pressed="false"
+        aria-label="Activer la veille mains libres" title="Micro veille mains libres">
+        <svg class="hud-icon icon-mic-on" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <line x1="12" y1="19" x2="12" y2="22" />
+        </svg>
+        <svg class="hud-icon icon-mic-off" viewBox="0 0 24 24" aria-hidden="true">
+          <line x1="2" y1="2" x2="22" y2="22" />
+          <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
+          <path d="M5 10v2a7 7 0 0 0 12 5" />
+          <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+          <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+          <line x1="12" y1="19" x2="12" y2="22" />
+        </svg>
+      </button>
+      <button class="btn-ghost btn-icon" id="btnMuteOut" type="button" aria-pressed="false"
+        aria-label="Couper ou activer la voix d'Atlas" title="Voix d'Atlas (ON/OFF)">
+        <svg class="hud-icon icon-voice-on" viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+        <svg class="hud-icon icon-voice-off" viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <line x1="22" y1="9" x2="16" y2="15" />
+          <line x1="16" y1="9" x2="22" y2="15" />
+        </svg>
+      </button>
+      <button class="btn-ghost btn-icon" id="btnTextChat" type="button"
+        aria-label="Ouvrir la conversation écrite" title="Conversation écrite (clavier)">
+        <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10" />
+        </svg>
+      </button>
+      <button class="btn-emergency-stop btn-icon" id="btnEmergencyStop" type="button"
+        aria-label="Arrêt d'urgence indépendant de l'IA" title="Arrêt d’urgence indépendant de l’IA (Ctrl+Shift+X)">
+        <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2v10" />
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="emergency-banner hidden" id="emergencyBanner" role="alert">
+    <div class="emergency-banner-text">
+      <strong>ARRÊT D’URGENCE ACTIF</strong>
+      <span id="emergencyBannerReason">Toutes les sessions IA, vocales et actions machine sont suspendues.</span>
+    </div>
+    <button class="btn-primary" id="btnEmergencyResume" type="button">RÉARMER (CODE REQUIS)</button>
+  </div>
+
+  <!-- 3-Column Command Center Workspace -->
+  <main class="workspace">
+    <!-- COLONNE GAUCHE : Spectre & Gestionnaire -->
+    <aside class="side-col left-col">
+      <section class="hud-panel">
+        <div class="panel-head">
+          <span class="panel-dot"></span>
+          <h2>SPECTRE SIGNAL AUDIO</h2>
+          <span class="panel-code">WAV-02</span>
+        </div>
+        <div class="wave-wrap">
+          <canvas id="signalWaveCanvas" width="340" height="96"></canvas>
+        </div>
+        <div class="signal-meta">
+          <span>ENTRÉE MICRO</span>
+          <span id="signalDb">EN VEILLE</span>
+        </div>
+      </section>
+
+      <section class="hud-panel grow-panel">
+        <div class="panel-head">
+          <span class="panel-dot"></span>
+          <h2>GESTIONNAIRE & AGENDA</h2>
+          <span class="panel-code" id="plannerTaskCount">0 tâches</span>
+        </div>
+        <div class="planner-tabs">
+          <button type="button" class="planner-tab active" data-planner-tab="tasks">Tâches</button>
+          <button type="button" class="planner-tab" data-planner-tab="agenda">Agenda</button>
+        </div>
+        <form class="planner-form" id="taskForm">
+          <input type="text" id="taskTitle" placeholder="Nouvelle tâche" required />
+          <input type="datetime-local" id="taskDueAt" aria-label="Échéance" />
+          <select id="taskPriority" aria-label="Priorité">
+            <option value="normal">Normale</option>
+            <option value="high">Élevée</option>
+            <option value="low">Basse</option>
+          </select>
+          <button type="submit" class="btn-primary compact">Ajouter</button>
+        </form>
+        <form class="planner-form event-form hidden" id="eventForm">
+          <input type="text" id="eventTitle" placeholder="Nouveau rendez-vous" required />
+          <input type="datetime-local" id="eventStartAt" required />
+          <input type="datetime-local" id="eventEndAt" />
+          <input type="text" id="eventLocation" placeholder="Lieu" />
+          <button type="submit" class="btn-primary compact">Créer</button>
+        </form>
+        <div class="planner-list" id="plannerList">
+          <div class="intel-empty">Aucune tâche pour le moment.</div>
+        </div>
+      </section>
+
+      <section class="hud-panel planner-weather-panel" id="taskWeatherWidget" aria-label="Météo de la position de l’appareil" aria-live="polite">
+        <div class="panel-head">
+          <span class="panel-dot"></span>
+          <h2>MÉTÉO LOCALE</h2>
+          <span class="panel-code">APPAREIL</span>
+        </div>
+        <div class="planner-weather-reading">
+          <span class="weather-icon" id="taskWeatherIcon" aria-hidden="true">◌</span>
+          <strong id="taskWeatherTemperature">--°</strong>
+          <span class="planner-weather-details">
+            <small id="taskWeatherPlace">LOCALISATION…</small>
+            <small id="taskWeatherCondition">Données météo en attente</small>
+          </span>
+        </div>
+      </section>
+    </aside>
+
+    <!-- COLONNE CENTRE : Globe Holographique 3D & Contrôle Vocal -->
+    <section class="center-stage">
+      <div class="stage-top-meta">
+        <div class="status-pill-wrap">
+          <span class="status-tag" id="statusTag">VEILLE</span>
+          <span class="status-detail" id="statusDetail">Cliquez sur l’holoforme, puis parlez à Atlas.</span>
+        </div>
+      </div>
+
+      <div class="globe-stage" id="globeStage" role="button" tabindex="0" aria-label="Activer Atlas" title="Cliquez pour parler à Atlas">
+        <canvas id="reactorCanvas"></canvas>
+        <div class="globe-crosshair tl"></div>
+        <div class="globe-crosshair tr"></div>
+        <div class="globe-crosshair bl"></div>
+        <div class="globe-crosshair br"></div>
+        <div class="standby-indicator" aria-hidden="true">
+          <span class="standby-pulse"></span>
+          <span id="standbyStatus">ATLAS · EN VEILLE</span>
+        </div>
+      </div>
+
+      <div class="chess-stage hidden" id="chessStage">
+        <div class="chess-toolbar">
+          <span class="chess-status" id="chessStatus">Trait aux Blancs</span>
+          <button type="button" class="btn-ghost btn-icon" id="btnExitChess" aria-label="Retour à Atlas" title="Retour à Atlas">
+            <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+          </button>
+        </div>
+        <div class="chess-board" id="chessBoard" aria-label="Échiquier, commandes vocales uniquement"></div>
+        <div class="chess-moves" id="chessMoves">À vous de jouer (ou dites votre coup à Atlas)</div>
+      </div>
+
+      <div class="checkers-stage hidden" id="checkersStage">
+        <div class="chess-toolbar">
+          <span class="chess-status" id="checkersStatus">À vous de jouer</span>
+          <button type="button" class="btn-ghost btn-icon" id="btnExitCheckers" aria-label="Retour à Atlas" title="Retour à Atlas">
+            <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+          </button>
+        </div>
+        <div class="checkers-board" id="checkersBoard" aria-label="Plateau de dames internationales, commandes vocales uniquement"></div>
+        <div class="chess-moves" id="checkersMoves">Dames internationales — prises obligatoires, prise maximale et dames volantes.</div>
+      </div>
+
+      <div class="board-games-stage hidden" id="ticTacToeStage">
+        <div class="chess-toolbar">
+          <span class="chess-status" id="ticTacToeStatus">Morpion</span>
+          <div class="strategy-actions">
+            <button type="button" class="btn-ghost btn-icon" id="ticTacToeNew" aria-label="Nouvelle partie" title="Nouvelle partie">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+            </button>
+            <button type="button" class="btn-ghost btn-icon" id="btnExitTicTacToe" aria-label="Retour à Atlas" title="Retour à Atlas">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="tic-tac-toe-board" id="ticTacToeBoard" aria-label="Plateau de morpion"></div>
+      </div>
+
+      <div class="board-games-stage hidden" id="connectFourStage">
+        <div class="chess-toolbar">
+          <span class="chess-status" id="connectFourStatus">Puissance 4</span>
+          <div class="strategy-actions">
+            <button type="button" class="btn-ghost btn-icon" id="connectFourNew" aria-label="Nouvelle partie" title="Nouvelle partie">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+            </button>
+            <button type="button" class="btn-ghost btn-icon" id="btnExitConnectFour" aria-label="Retour à Atlas" title="Retour à Atlas">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="connect-four-board" id="connectFourBoard" aria-label="Plateau de puissance 4"></div>
+      </div>
+
+      <div class="board-games-stage strategy-stage hidden" id="battleshipStage">
+        <div class="chess-toolbar strategy-toolbar">
+          <span class="chess-status" id="battleshipStatus" role="status" aria-live="polite">Bataille navale</span>
+          <div class="strategy-actions">
+            <button type="button" class="btn-ghost btn-icon" id="battleshipNew" aria-label="Nouvelle partie" title="Nouvelle partie">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+            </button>
+            <button type="button" class="btn-ghost btn-icon" id="btnExitBattleship" aria-label="Retour à Atlas" title="Retour à Atlas">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="battleship-boards">
+          <section class="strategy-board-panel">
+            <h2>VOTRE FLOTTE</h2>
+            <div class="battleship-board" id="battleshipPlayerBoard" aria-label="Votre flotte"></div>
+          </section>
+          <section class="strategy-board-panel">
+            <h2>FLOTTE ADVERSE</h2>
+            <div class="battleship-board" id="battleshipOpponentBoard" aria-label="Flotte adverse, cliquez une case pour tirer"></div>
+          </section>
+        </div>
+      </div>
+
+      <div class="board-games-stage strategy-stage hidden" id="minesweeperStage">
+        <div class="chess-toolbar strategy-toolbar">
+          <span class="chess-status" id="minesweeperStatus" role="status" aria-live="polite">Démineur</span>
+          <div class="strategy-actions">
+            <button type="button" class="btn-ghost compact" id="minesweeperFlagMode" aria-pressed="false">MODE DRAPEAU : NON</button>
+            <button type="button" class="btn-ghost btn-icon" id="minesweeperNew" aria-label="Nouvelle partie" title="Nouvelle partie">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+            </button>
+            <button type="button" class="btn-ghost btn-icon" id="btnExitMinesweeper" aria-label="Retour à Atlas" title="Retour à Atlas">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="minesweeper-board" id="minesweeperBoard" aria-label="Plateau du démineur"></div>
+      </div>
+
+      <section class="ambience-stage hidden" id="ambienceStage" aria-label="Mode ambiance lounge">
+        <header class="ambience-toolbar">
+          <div>
+            <span class="ambience-eyebrow">ATLAS · MODE AMBIANCE</span>
+            <h1>Un instant à soi.</h1>
+          </div>
+          <button type="button" class="btn-ghost btn-icon" id="btnExitAmbience" aria-label="Retour à Atlas" title="Retour à Atlas">
+            <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
+          </button>
+        </header>
+        <div class="lounge-scene" aria-hidden="true">
+          <div class="lounge-window"></div>
+          <div class="lounge-lamp"></div>
+          <div class="lounge-sofa"><span></span></div>
+          <div class="lounge-table"></div>
+          <div class="lounge-record"><span></span></div>
+          <div class="lounge-equalizer"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <p class="ambience-status" id="ambienceStatus" role="status" aria-live="polite">Préparation de l’espace lounge…</p>
+        <p class="ambience-note">Lecteur local : iTunes prioritaire. Quitter cet écran n’interrompt pas la lecture.</p>
+      </section>
+
+      <section class="media-stage hidden" id="mediaStage" aria-label="Espace visuel Atlas">
+        <header class="media-toolbar">
+          <div class="media-toolbar-title">
+            <strong>ESPACE VISUEL</strong>
+            <span id="mediaStatus" role="status" aria-live="polite">Aucun média affiché.</span>
+          </div>
+          <div class="media-toolbar-actions">
+            <button type="button" class="btn-ghost compact" id="btnChooseMedia">CHOISIR UN FICHIER</button>
+            <input id="mediaFileInput" type="file" accept="image/*,application/pdf,video/*" hidden />
+            <button type="button" class="btn-ghost compact" id="btnMediaDocuments">DOCUMENTS</button>
+            <button type="button" class="btn-ghost compact" id="btnMediaHoloform">HOLOFORME</button>
+          </div>
+        </header>
+        <form class="media-link-form" id="youtubeForm">
+          <label for="youtubeUrl">Lien YouTube</label>
+          <input id="youtubeUrl" type="url" inputmode="url" placeholder="https://youtu.be/…" autocomplete="url" />
+          <button type="submit" class="btn-primary compact">AFFICHER</button>
+        </form>
+        <div class="media-analysis hidden" id="mediaAnalysisControls">
+          <input id="mediaQuestion" type="text" maxlength="500" placeholder="Question sur cette image (facultatif)" aria-label="Question sur l’image" />
+          <button type="button" class="btn-ghost compact" id="btnAnalyzeMedia">ANALYSER LOCALEMENT</button>
+        </div>
+        <div class="media-analysis-result hidden" id="mediaAnalysisResult" role="status" aria-live="polite"></div>
+        <div class="media-preview" id="mediaPreview">
+          <div class="media-empty" id="mediaEmpty">
+            <span class="media-empty-orbit" aria-hidden="true"></span>
+            <strong>IMAGES · PDF · VIDÉOS</strong>
+            <p>Choisissez un fichier local ou collez une adresse YouTube.</p>
+            <small>Les fichiers locaux restent dans ce navigateur.</small>
+          </div>
+        </div>
+      </section>
+
+      <section class="text-chat-stage hidden" id="textChatStage" aria-label="Page de conversation écrite avec Atlas">
+        <header class="text-chat-toolbar">
+          <div class="text-chat-title">
+            <strong>CONVERSATION ÉCRITE</strong>
+            <span id="textChatStatus">Mode clavier actif — idéal si le micro est indisponible</span>
+          </div>
+          <div class="text-chat-actions">
+            <button type="button" class="btn-ghost btn-icon" id="btnClearTextChat" aria-label="Effacer la conversation écrite" title="Effacer la conversation">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6M14 11v6" />
+              </svg>
+            </button>
+            <button type="button" class="btn-ghost btn-icon" id="btnExitTextChat" aria-label="Retour à Atlas" title="Retour à l'holoforme">
+              <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M19 12H5" />
+                <polyline points="12 19 5 12 12 5" />
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div class="text-chat-log" id="textChatLog" role="log" aria-live="polite">
+          <div class="chat-bubble system">
+            <span class="chat-bubble-meta">ATLAS · CANAL ÉCRIT</span>
+            <p>Écrivez directement votre demande ci-dessous. Atlas répondra par écrit (et à l'oral si le son est activé).</p>
+          </div>
+        </div>
+        <form class="text-chat-form" id="textChatForm">
+          <input
+            type="text"
+            id="textChatInput"
+            maxlength="4000"
+            placeholder="Écrivez un message à Atlas (Entrée pour envoyer)…"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn-primary btn-icon" id="btnSendTextChat" aria-label="Envoyer le message" title="Envoyer">
+            <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+          </button>
+        </form>
+      </section>
+    </section>
+
+    <!-- COLONNE DROITE : Actualités & opportunités -->
+    <aside class="side-col right-col">
+      <section class="hud-panel world-live-panel">
+        <div class="panel-head">
+          <span class="panel-dot live-dot"></span>
+          <h2>WORLD LIVE</h2>
+          <span class="panel-code">VEILLE AUTO</span>
+        </div>
+        <p class="sr-only" id="worldLiveInsight" aria-live="polite">Atlas prépare une synthèse des sujets internationaux à suivre…</p>
+        <div class="live-feed" id="worldLiveFeed" aria-live="polite">
+          <div class="intel-empty">Connexion aux flux d’actualité…</div>
+        </div>
+        <div class="scout-footnote" id="worldLiveStatus">Analyse automatique · actualisation toutes les 5 minutes</div>
+      </section>
+
+      <section class="hud-panel world-scout-panel">
+        <div class="panel-head">
+          <span class="panel-dot amber-dot"></span>
+          <h2>WORLD SCOUT</h2>
+          <span class="panel-code">VEILLE AUTO</span>
+        </div>
+        <p class="sr-only" id="worldScoutInsight" aria-live="polite">Atlas recherche les pistes commerciales et économiques à examiner…</p>
+        <div class="scout-quotes" id="worldScoutQuotes"></div>
+        <div class="scout-list" id="worldScoutList" aria-live="polite">
+          <div class="intel-empty">Scan mondial en cours…</div>
+        </div>
+        <div class="scout-footnote" id="worldScoutStatus">Analyse des sources publiques · actualisation toutes les 15 minutes</div>
+      </section>
+
+    </aside>
+  </main>
+
+  <footer class="standby-footer">© Exaucé Jackson</footer>
+  <div class="notification-toast hidden" id="notificationToast" role="status" aria-live="assertive"></div>
+
+  <div class="modal-backdrop hidden" id="codeModal">
+    <section class="modal code-modal" role="dialog" aria-modal="true" aria-labelledby="codeModalTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="codeModalTitle">ATELIER DE CODE LOCAL</h2>
+          <p class="code-workspace-label" id="codeWorkspaceLabel">Projet autorisé : chargement…</p>
+        </div>
+        <button class="btn-close" id="btnCloseCode" type="button" aria-label="Fermer">✕</button>
+      </header>
+      <p class="code-privacy-note">Code traité par Ollama sur cette machine. Atlas ne peut lire ni modifier que les fichiers texte autorisés de ce projet. Les scripts affichés ci-dessous demandent une confirmation avant chaque exécution.</p>
+      <section class="code-script-panel" aria-label="Scripts du projet">
+        <div class="code-script-heading">
+          <span>COMMANDES DU PROJET</span>
+          <span id="codeScriptStatus">Chargement…</span>
+        </div>
+        <div class="code-script-list" id="codeScripts"></div>
+      </section>
+      <div class="code-messages" id="codeMessages" role="log" aria-live="polite">
+        <p class="code-empty">Demande une analyse ou une modification du projet Atlas. Pour écrire, formule une demande explicite.</p>
+      </div>
+      <form class="code-form" id="codeForm">
+        <label for="codePrompt">Ta demande</label>
+        <textarea id="codePrompt" maxlength="5000" rows="3" placeholder="Ex. Analyse le flux de tâches et corrige le bug dans server/pipeline.js…" required></textarea>
+        <div class="code-form-actions">
+          <span id="codeStatus">Le modèle local est vérifié à l’ouverture.</span>
+          <button class="btn-primary" id="btnCodeSubmit" type="submit">Analyser</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div class="modal-backdrop machine-action-backdrop hidden" id="machineActionModal">
+    <section class="modal machine-action-modal" role="alertdialog" aria-modal="true" aria-labelledby="machineActionTitle">
+      <header class="modal-header">
+        <h2 id="machineActionTitle">CONFIRMER UNE ACTION LOCALE</h2>
+      </header>
+      <p class="machine-action-description" id="machineActionDescription"></p>
+      <pre class="machine-action-details" id="machineActionDetails"></pre>
+      <p class="machine-action-timeout">Cette autorisation ne vaut que pour cette action. Sans réponse sous 45 secondes, elle sera refusée.</p>
+      <div class="machine-action-actions">
+        <button class="btn-danger-outline" id="btnRejectMachineAction" type="button">REFUSER</button>
+        <button class="btn-primary" id="btnApproveMachineAction" type="button">AUTORISER UNE FOIS</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop hidden" id="toolsModal">
+    <section class="modal tools-modal" role="dialog" aria-modal="true" aria-labelledby="toolsModalTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="toolsModalTitle">OUTILS ATLAS</h2>
+          <p class="hint" id="toolsModalHint">Minuteur · chronomètre · calculatrice · enregistreur · dé · pile ou face</p>
+        </div>
+        <button class="btn-close" id="btnCloseTools" type="button" aria-label="Fermer">✕</button>
+      </header>
+
+      <div class="tools-grid">
+        <section class="tool-card" data-tool-section="timer" aria-labelledby="timerTitle">
+          <h3 id="timerTitle">MINUTEUR</h3>
+          <div class="timer-hero" aria-live="polite">
+            <span class="timer-orbit" aria-hidden="true"></span>
+            <output id="timerHeroDisplay">--:--:--</output>
+            <span class="timer-hero-caption" id="timerHeroCaption">PRÊT</span>
+          </div>
+          <form id="timerForm" class="tool-form">
+            <label>Minutes<input id="timerMinutes" type="number" min="0" max="1440" step="1" value="0" /></label>
+            <label>Secondes<input id="timerSeconds" type="number" min="0" max="59" step="1" value="30" /></label>
+            <label class="tool-full-width">Nom (facultatif)<input id="timerLabel" type="text" maxlength="80" placeholder="Minuteur Atlas" /></label>
+            <button type="submit" class="btn-primary tool-full-width">Démarrer le minuteur</button>
+          </form>
+          <p id="timerStatus" class="tool-status" role="status" aria-live="polite"></p>
+          <div class="timer-notification-controls">
+            <button type="button" class="btn-ghost compact" id="timerNotificationButton">ACTIVER LES NOTIFICATIONS</button>
+            <span id="timerNotificationHint" class="tool-status" role="status">Alertes visuelles uniquement; Atlas ne parlera pas à la fin du minuteur.</span>
+          </div>
+          <div id="timerList" class="timer-list" aria-live="polite"></div>
+        </section>
+
+        <section class="tool-card" data-tool-section="stopwatch" aria-labelledby="stopwatchTitle">
+          <h3 id="stopwatchTitle">CHRONOMÈTRE</h3>
+          <div class="stopwatch-stage">
+            <span class="stopwatch-orbit" aria-hidden="true"></span>
+            <output id="stopwatchDisplay" class="tool-clock" aria-live="off">00:00:00.00</output>
+          </div>
+          <p id="stopwatchStatus" class="tool-status" role="status">En pause</p>
+          <div class="tool-actions">
+            <button type="button" class="btn-primary" id="btnStartStopwatch">Démarrer</button>
+            <button type="button" class="btn-ghost" id="btnPauseStopwatch">Pause</button>
+            <button type="button" class="btn-ghost" id="btnResetStopwatch">Réinitialiser</button>
+          </div>
+        </section>
+
+        <section class="tool-card" data-tool-section="calculator" aria-labelledby="calculatorTitle">
+          <h3 id="calculatorTitle">CALCULATRICE</h3>
+          <div class="calculator-stage" aria-hidden="true"><span>∑</span><i>× ÷ + −</i></div>
+          <form id="calculatorForm" class="tool-form">
+            <label class="tool-full-width">Expression
+              <input id="calculatorExpression" type="text" inputmode="decimal" autocomplete="off" maxlength="120" placeholder="(1250 × 1,2) ÷ 3" required />
+            </label>
+            <button type="submit" class="btn-primary tool-full-width">Calculer</button>
+          </form>
+          <p id="calculatorResult" class="calculator-result" role="status" aria-live="polite">Résultat : —</p>
+          <p id="calculatorStatus" class="tool-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="tool-card" data-tool-section="recorder" aria-labelledby="recorderTitle">
+          <h3 id="recorderTitle">ENREGISTREUR VOCAL</h3>
+          <div class="recorder-stage" aria-hidden="true"><span class="recorder-orb"></span><span class="recorder-wave"></span></div>
+          <p class="hint">Enregistrement local dans ce navigateur. Aucun audio n’est envoyé au serveur.</p>
+          <div class="tool-actions">
+            <button type="button" class="btn-primary" id="btnStartRecording">Enregistrer</button>
+            <button type="button" class="btn-danger-outline" id="btnStopRecording" disabled>Arrêter</button>
+          </div>
+          <p id="recorderStatus" class="tool-status" role="status" aria-live="polite">Prêt — le microphone sera demandé au démarrage.</p>
+          <audio id="recordingPlayback" class="recording-playback hidden" controls></audio>
+          <a id="recordingDownload" class="btn-ghost recording-download hidden" download="atlas-enregistrement.webm">Télécharger l’audio</a>
+        </section>
+        <section class="tool-card" data-tool-section="media" aria-labelledby="mediaToolsTitle">
+          <h3 id="mediaToolsTitle">VISUELS & DOCUMENTS</h3>
+          <p class="hint">Afficher des médias locaux ou préparer des documents avec le modèle local.</p>
+          <div class="tool-actions">
+            <button type="button" class="btn-ghost" id="btnOpenMedia">Espace visuel</button>
+            <button type="button" class="btn-ghost" id="btnOpenDocuments">Créer un document</button>
+          </div>
+        </section>
+
+        <section class="tool-card randomizer-card" data-tool-section="dice" aria-labelledby="diceTitle">
+          <h3 id="diceTitle">DÉ À 6 FACES</h3>
+          <div class="dice-stage" aria-hidden="true">
+            <div class="die-visual" id="dieVisual"></div>
+            <span class="randomizer-orbit"></span>
+          </div>
+          <output class="randomizer-result" id="dieResult" aria-live="polite">—</output>
+          <p class="tool-status" id="dieStatus" role="status" aria-live="polite">Prêt à lancer.</p>
+          <button type="button" class="btn-primary" id="btnRollDie">LANCER LE DÉ</button>
+        </section>
+
+        <section class="tool-card randomizer-card" data-tool-section="coin" aria-labelledby="coinTitle">
+          <h3 id="coinTitle">PILE OU FACE</h3>
+          <div class="coin-stage" aria-hidden="true">
+            <div class="coin-visual" id="coinVisual" data-result="pile">
+              <span class="coin-side coin-front">PILE</span>
+              <span class="coin-side coin-back">FACE</span>
+            </div>
+            <span class="randomizer-orbit"></span>
+          </div>
+          <output class="randomizer-result" id="coinResult" aria-live="polite">—</output>
+          <p class="tool-status" id="coinStatus" role="status" aria-live="polite">Prête à lancer.</p>
+          <button type="button" class="btn-primary" id="btnFlipCoin">LANCER LA PIÈCE</button>
+        </section>
+      </div>
+      <p class="tool-window-note" id="toolsAutoCloseNote">Fermeture automatique après 5 minutes sans interaction.</p>
+    </section>
+  </div>
+
+  <div class="modal-backdrop hidden" id="documentsModal">
+    <section class="modal documents-modal" role="dialog" aria-modal="true" aria-labelledby="documentsModalTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="documentsModalTitle">DOCUMENTS LOCAUX</h2>
+          <p class="hint">Le brouillon est généré sur cet ordinateur, sans appel API.</p>
+        </div>
+        <button class="btn-close" id="btnCloseDocuments" type="button" aria-label="Fermer">✕</button>
+      </header>
+      <form class="documents-form" id="documentsForm">
+        <label for="documentKind">Format</label>
+        <select id="documentKind">
+          <option value="word">Word (.docx)</option>
+          <option value="excel">Excel (.xlsx)</option>
+        </select>
+        <label for="documentTitle">Titre / nom du fichier</label>
+        <input id="documentTitle" type="text" maxlength="160" value="Document Atlas" required />
+        <label for="documentPrompt">Que doit contenir le document ?</label>
+        <textarea id="documentPrompt" maxlength="2000" rows="3" placeholder="Ex. Prépare une note synthétique sur…" required></textarea>
+        <div id="wordEditor">
+          <label for="documentContent">Texte du document Word</label>
+          <textarea id="documentContent" maxlength="100000" rows="8" placeholder="Rédige ou génère un brouillon local."></textarea>
+        </div>
+        <div id="excelEditor" class="hidden">
+          <label for="documentRows">Données Excel (une ligne par enregistrement, colonnes séparées par une tabulation)</label>
+          <textarea id="documentRows" rows="8" placeholder="Produit&#9;Quantité&#9;Prix&#10;Cahier&#9;4&#9;2,50"></textarea>
+        </div>
+        <p id="documentsStatus" class="tool-status" role="status" aria-live="polite"></p>
+        <div class="modal-footer documents-actions">
+          <button type="button" class="btn-ghost" id="btnGenerateDocumentDraft">Générer le brouillon local</button>
+          <button type="submit" class="btn-primary" id="btnExportDocument">Télécharger le document</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Modale Centre de Sécurité, Permissions Machines & Journal d'Activité -->
+  <div class="modal-backdrop hidden" id="securityModal">
+    <div class="modal security-modal">
+      <div class="modal-header">
+        <h2>GOUVERNANCE, PERMISSIONS &amp; JOURNAL D’ACTIVITÉ</h2>
+        <button class="btn-close" id="btnCloseSecurity" type="button">✕</button>
+      </div>
+      <div class="modal-body security-modal-body">
+        <section class="security-section">
+          <div class="security-section-head">
+            <h3>Permissions granulaires par machine connectée</h3>
+            <button class="btn-ghost" id="btnUnlockMachines" type="button">Déverrouiller / Actualiser</button>
+          </div>
+          <p class="hint">Chaque appareil connecté dispose de ses propres autorisations (voix, accès web, mémoire, code isolé, contrôle PC, finances, e-mails).</p>
+          <div id="machinesList" class="machines-list">
+            <div class="hint">Déverrouillez avec votre code de sécurité pour gérer les permissions par machine.</div>
+          </div>
+        </section>
+
+        <hr />
+
+        <section class="security-section">
+          <div class="security-section-head">
+            <h3>Journal d’activité vérifiable</h3>
+            <div class="security-audit-actions">
+              <span class="audit-integrity-badge" id="auditIntegrityBadge">Vérification…</span>
+              <button class="btn-ghost" id="btnRefreshAudit" type="button">Actualiser</button>
+            </div>
+          </div>
+          <div id="auditLogList" class="audit-log-list"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Paramètres -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Configuration Atlas</h2>
+        <button class="btn-close" id="btnCloseSettings">✕</button>
+      </div>
+      <form id="settingsForm" class="modal-body">
+        <div class="form-row two-col">
+          <label>
+            <span>Comment Atlas doit-il vous appeler ?</span>
+              <input type="text" id="cfgUserName" placeholder="Prénom ou nom (facultatif)" />
+          </label>
+          <label>
+            <span>Ville météo de secours</span>
+            <input type="text" id="cfgCity" placeholder="Brazzaville" />
+          </label>
+        </div>
+
+        <details class="advanced-settings">
+          <summary>Réglages techniques avancés (configuration privée)</summary>
+          <div class="form-row two-col">
+          <label>
+            <span>Moteur vocal</span>
+            <select id="cfgEngine">
+              <option value="auto">Automatique (Gemini Live, Pipeline ou Navigateur selon les clés)</option>
+              <option value="gemini-live">Gemini Live — Audio Natif Temps Réel (clé Gemini)</option>
+              <option value="pipeline">Pipeline Hybride — Whisper + LLM + Voix Edge Neural</option>
+              <option value="browser">Navigateur Pur — Web Speech API (0 clé requise)</option>
+            </select>
+          </label>
+          <label>
+            <span>Microphone d'entrée</span>
+            <select id="cfgMicId">
+              <option value="">Microphone par défaut du système</option>
+            </select>
+          </label>
+        </div>
+
+        <label>
+          <span>Cerveau IA principal (en mode Pipeline / Texte)</span>
+          <select id="cfgLlmProvider">
+            <option value="auto">Automatique (Groq → Mistral → Gemini → OpenRouter → OpenAI → Anthropic)</option>
+            <option value="groq">Groq</option>
+            <option value="mistral">Mistral AI</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+        </label>
+
+        <hr />
+
+        <div class="api-box">
+          <h3>1. Google AI Studio (Gemini) — Gratuit & Recommandé</h3>
+          <p class="hint">Permet la vraie conversation orale bidirectionnelle temps réel (barge-in inclus). Obtiens une clé gratuite sur <code>aistudio.google.com</code>.</p>
+          <label>
+            <span>Clé API Gemini</span>
+            <input type="password" id="cfgGeminiKey" placeholder="AIza..." autocomplete="off" />
+          </label>
+          <div class="form-row two-col">
+            <label>
+              <span>Modèle Live</span>
+              <select id="cfgGeminiLiveModel">
+                <option value="gemini-4-live">gemini-4-live (Dernière génération)</option>
+                <option value="gemini-3.8-live">gemini-3.8-live</option>
+                <option value="gemini-2.5-flash-native-audio-preview-12-2025">gemini-2.5-flash-native-audio-preview-12-2025</option>
+              </select>
+            </label>
+            <label>
+              <span>Voix Gemini Live</span>
+              <select id="cfgGeminiVoice">
+                <option value="Charon">Charon (Grave & Posée — style JARVIS)</option>
+                <option value="Orus">Orus (Ferme & Analytique)</option>
+                <option value="Fenrir">Fenrir (Dynamique)</option>
+                <option value="Puck">Puck (Vif)</option>
+                <option value="Kore">Kore (Féminine & Claire)</option>
+                <option value="Aoede">Aoede (Douce)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box">
+          <h3>2. Groq API — Gratuit & Ultra-Rapide (Optionnel)</h3>
+          <p class="hint">Fournit Whisper v3 Turbo (transcription FR instantanée) + LLM rapide. Clé gratuite sur <code>console.groq.com</code>.</p>
+          <label>
+            <span>Clé API Groq</span>
+            <input type="password" id="cfgGroqKey" placeholder="gsk_..." autocomplete="off" />
+          </label>
+        </div>
+
+        <div class="api-box">
+          <h3>3. OpenAI (Optionnel)</h3>
+          <p class="hint">Modèle conversationnel et transcription vocale serveur. Les appels utilisent votre clé OpenAI.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Clé API OpenAI</span>
+              <input type="password" id="cfgOpenAiKey" placeholder="sk-..." autocomplete="off" />
+            </label>
+            <label>
+              <span>Modèle OpenAI</span>
+              <input type="text" id="cfgOpenAiModel" placeholder="gpt-4.1-mini" autocomplete="off" />
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box">
+          <h3>4. Anthropic (Optionnel)</h3>
+          <p class="hint">Cerveau conversationnel avec appels d’outils. La reconnaissance vocale passe par le navigateur ou un fournisseur de transcription configuré.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Clé API Anthropic</span>
+              <input type="password" id="cfgAnthropicKey" placeholder="sk-ant-..." autocomplete="off" />
+            </label>
+            <label>
+              <span>Modèle Anthropic</span>
+              <input type="text" id="cfgAnthropicModel" placeholder="claude-sonnet-4-5" autocomplete="off" />
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box">
+          <h3>5. Mistral AI & OpenRouter (Optionnel)</h3>
+          <p class="hint">Utilisés comme cerveau conversationnel (avec outils) en mode Pipeline / Texte, ou en secours automatique.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Clé API Mistral</span>
+              <input type="password" id="cfgMistralKey" placeholder="..." autocomplete="off" />
+            </label>
+            <label>
+              <span>Modèle Mistral</span>
+              <select id="cfgMistralModel">
+                <option value="mistral-small-latest">mistral-small-latest (Rapide)</option>
+                <option value="mistral-large-latest">mistral-large-latest (Avancé)</option>
+                <option value="ministral-8b-latest">ministral-8b-latest (Léger)</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row two-col">
+            <label>
+              <span>Clé API OpenRouter</span>
+              <input type="password" id="cfgOpenRouterKey" placeholder="sk-or-..." autocomplete="off" />
+            </label>
+            <label>
+              <span>Modèle OpenRouter</span>
+              <input type="text" id="cfgOpenRouterModel" placeholder="meta-llama/llama-3.3-70b-instruct:free" />
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box">
+          <h3>6. Synthèse Vocale Neural (Mode Pipeline — 100% Gratuit sans clé)</h3>
+          <label>
+            <span>Voix Microsoft Edge Neural</span>
+            <select id="cfgTtsVoice"></select>
+          </label>
+        </div>
+
+        <div class="api-box">
+          <h3>7. E-mail via Resend</h3>
+          <p class="hint">Les clés restent côté serveur. Chaque envoi exige une approbation visible; configurez une adresse expéditrice vérifiée dans Resend.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Clé API Resend</span>
+              <input type="password" id="cfgResendKey" placeholder="re_..." autocomplete="off" />
+            </label>
+            <label>
+              <span>Adresse expéditrice vérifiée</span>
+              <input type="email" id="cfgResendFromEmail" placeholder="atlas@votre-domaine.com" autocomplete="email" />
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box">
+          <h3>8. Scores sportifs (facultatif)</h3>
+          <p class="hint">Les résultats sont consultés à la demande par Atlas, sans widget visible. Configurez les clés que vous possédez; les erreurs d’un fournisseur n’empêchent pas les autres de répondre.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Football-data.org</span>
+              <input type="password" id="cfgFootballDataKey" autocomplete="off" />
+            </label>
+            <label>
+              <span>The Odds API</span>
+              <input type="password" id="cfgOddsApiKey" autocomplete="off" />
+            </label>
+          </div>
+          <label>
+            <span>balldontlie (NBA)</span>
+            <input type="password" id="cfgBallDontLieKey" autocomplete="off" />
+          </label>
+        </div>
+        </details>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost" id="btnCancelSettings">Annuler</button>
+          <button type="submit" class="btn-primary">Enregistrer & Appliquer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/globe.js"></script>
+  <script src="/chess-ui.js"></script>
+  <script src="/checkers-ui.js"></script>
+  <script src="/board-games-ui.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

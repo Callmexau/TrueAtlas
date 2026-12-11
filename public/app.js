@@ -1,0 +1,3819 @@
+import { isStandbyPhrase, isWakePhrase } from './wake-phrases.js';
+
+// Atlas Frontend Voice & HUD Controller
+
+const CONTINUOUS_LISTENING = true;
+const DEFAULT_TIME_ZONE = 'Africa/Kinshasa';
+const STANDBY_INACTIVITY_MS = 5 * 60 * 1000;
+let plannerTab = 'tasks';
+let codeHistory = [];
+let dashboardCollapseTimer = 0;
+let dashboardHideTimer = 0;
+let dashboardRevealTimer = 0;
+let conversationInactivityTimer = 0;
+let weatherRefreshTimer = 0;
+let toolsRefreshTimer = 0;
+let toolsAutoCloseTimer = 0;
+let stopwatchPaintTimer = 0;
+let hudClockRenderTimer = 0;
+let hudClockSyncTimer = 0;
+let browserSpeechRequestId = 0;
+let hudClockSnapshot = null;
+let hudClockError = '';
+let pendingMachineActionId = '';
+let machineActionTimeout = 0;
+let stopwatchSnapshot = { elapsedMs: 0, running: false, receivedAt: 0 };
+const timerRowElements = new Map();
+const stageIds = ['globeStage', 'chessStage', 'checkersStage', 'ticTacToeStage', 'connectFourStage', 'battleshipStage', 'minesweeperStage', 'ambienceStage', 'mediaStage', 'textChatStage'];
+const immersiveStageIds = new Set([
+  'chessStage', 'checkersStage', 'ticTacToeStage', 'connectFourStage',
+  'battleshipStage', 'minesweeperStage', 'ambienceStage', 'mediaStage', 'textChatStage',
+]);
+for (const id of immersiveStageIds) {
+  const stage = document.getElementById(id);
+  if (stage) document.body.append(stage);
+}
+let mediaObjectUrl = null;
+let selectedMediaFile = null;
+
+const state = {
+  config: null,
+  ttsVoices: [],
+  mode: 'idle', // 'idle' | 'listening' | 'thinking' | 'speaking'
+  sessionActive: false,
+  sleeping: false,
+  mutedOutput: false,
+  settingsSecurityToken: '',
+  history: [],
+  deviceLocation: null,
+
+  // Hands-free wake monitoring
+  handsFreeEnabled: false,
+  handsFreeExplicitlyDisabled: localStorage.getItem('atlas_hands_free_disabled') === '1',
+  handsFreePermissionDenied: false,
+  wakeSpeechAvailable: true,
+  wakeRecognition: null,
+  wakeCaptureStarting: false,
+  wakeTriggerPending: false,
+  wakeStarting: false,
+  wakeStartedAt: 0,
+  wakeRetryDelay: 350,
+
+  // Audio capture
+  captureCtx: null,
+  micStream: null,
+  workletNode: null,
+  micRms: 0,
+  outRms: 0,
+  selectedMicId: localStorage.getItem('atlas_mic_id') || '',
+  micStartedAt: 0,
+  micPeakRms: 0,
+  micWarned: false,
+
+  // Gemini Live session
+  liveWs: null,
+  eventsWs: null,
+  playCtx: null,
+  nextPlayTime: 0,
+  activeSources: [],
+  liveInputText: '',
+  liveOutputText: '',
+
+  // Pipeline VAD & Playback
+  vadRecording: false,
+  vadBuffers: [],
+  preRollBuffers: [],
+  vadLastSpeechMs: 0,
+  vadStartMs: 0,
+  currentAudioEl: null,
+  speechRec: null,
+  mediaRecorder: null,
+  recordingStarting: false,
+  recordingStream: null,
+  recordingChunks: [],
+  recordingUrl: null,
+  recordingStartedAt: 0,
+  recordingTimer: 0,
+  closeToolsAfterRecording: false,
+  recordingResumeWake: false,
+  recordingError: '',
+};
+
+const els = {
+  securityCodeModal: document.getElementById('securityCodeModal'),
+  securityCodeForm: document.getElementById('securityCodeForm'),
+  securityCodeInput: document.getElementById('securityCodeInput'),
+  securityCodeStatus: document.getElementById('securityCodeStatus'),
+  btnCancelSecurityCode: document.getElementById('btnCancelSecurityCode'),
+  machineActionModal: document.getElementById('machineActionModal'),
+  machineActionDescription: document.getElementById('machineActionDescription'),
+  machineActionDetails: document.getElementById('machineActionDetails'),
+  btnRejectMachineAction: document.getElementById('btnRejectMachineAction'),
+  btnApproveMachineAction: document.getElementById('btnApproveMachineAction'),
+  connDot: document.getElementById('connDot'),
+  hudClock: document.getElementById('hudClock'),
+  weatherWidget: document.getElementById('weatherWidget'),
+  weatherIcon: document.getElementById('weatherIcon'),
+  weatherTemperature: document.getElementById('weatherTemperature'),
+  weatherPlace: document.getElementById('weatherPlace'),
+  taskWeatherWidget: document.getElementById('taskWeatherWidget'),
+  taskWeatherIcon: document.getElementById('taskWeatherIcon'),
+  taskWeatherTemperature: document.getElementById('taskWeatherTemperature'),
+  taskWeatherPlace: document.getElementById('taskWeatherPlace'),
+  taskWeatherCondition: document.getElementById('taskWeatherCondition'),
+  timerNotificationButton: document.getElementById('timerNotificationButton'),
+  timerNotificationHint: document.getElementById('timerNotificationHint'),
+  notificationToast: document.getElementById('notificationToast'),
+  statusTag: document.getElementById('statusTag'),
+  statusDetail: document.getElementById('statusDetail'),
+  globeStage: document.getElementById('globeStage'),
+  mediaStage: document.getElementById('mediaStage'),
+  mediaStatus: document.getElementById('mediaStatus'),
+  mediaFileInput: document.getElementById('mediaFileInput'),
+  mediaPreview: document.getElementById('mediaPreview'),
+  mediaEmpty: document.getElementById('mediaEmpty'),
+  btnChooseMedia: document.getElementById('btnChooseMedia'),
+  btnMediaDocuments: document.getElementById('btnMediaDocuments'),
+  btnMediaHoloform: document.getElementById('btnMediaHoloform'),
+  youtubeForm: document.getElementById('youtubeForm'),
+  youtubeUrl: document.getElementById('youtubeUrl'),
+  mediaAnalysisControls: document.getElementById('mediaAnalysisControls'),
+  mediaQuestion: document.getElementById('mediaQuestion'),
+  btnAnalyzeMedia: document.getElementById('btnAnalyzeMedia'),
+  mediaAnalysisResult: document.getElementById('mediaAnalysisResult'),
+  btnOpenMedia: document.getElementById('btnOpenMedia'),
+  btnOpenDocuments: document.getElementById('btnOpenDocuments'),
+  documentsModal: document.getElementById('documentsModal'),
+  btnCloseDocuments: document.getElementById('btnCloseDocuments'),
+  documentsForm: document.getElementById('documentsForm'),
+  documentKind: document.getElementById('documentKind'),
+  documentTitle: document.getElementById('documentTitle'),
+  documentPrompt: document.getElementById('documentPrompt'),
+  documentContent: document.getElementById('documentContent'),
+  documentRows: document.getElementById('documentRows'),
+  wordEditor: document.getElementById('wordEditor'),
+  excelEditor: document.getElementById('excelEditor'),
+  documentsStatus: document.getElementById('documentsStatus'),
+  btnGenerateDocumentDraft: document.getElementById('btnGenerateDocumentDraft'),
+  standbyStatus: document.getElementById('standbyStatus'),
+  btnMuteOut: document.getElementById('btnMuteOut'),
+  btnHandsFree: document.getElementById('btnHandsFree'),
+  btnTextChat: document.getElementById('btnTextChat'),
+  textChatStage: document.getElementById('textChatStage'),
+  textChatLog: document.getElementById('textChatLog'),
+  textChatForm: document.getElementById('textChatForm'),
+  textChatInput: document.getElementById('textChatInput'),
+  textChatStatus: document.getElementById('textChatStatus'),
+  btnExitTextChat: document.getElementById('btnExitTextChat'),
+  btnClearTextChat: document.getElementById('btnClearTextChat'),
+  muteOutLabel: document.getElementById('muteOutLabel'),
+  btnTools: document.getElementById('btnTools'),
+  toolsModal: document.getElementById('toolsModal'),
+  toolsModalTitle: document.getElementById('toolsModalTitle'),
+  toolsModalHint: document.getElementById('toolsModalHint'),
+  timerHeroDisplay: document.getElementById('timerHeroDisplay'),
+  timerHeroCaption: document.getElementById('timerHeroCaption'),
+  btnCloseTools: document.getElementById('btnCloseTools'),
+  timerForm: document.getElementById('timerForm'),
+  timerMinutes: document.getElementById('timerMinutes'),
+  timerSeconds: document.getElementById('timerSeconds'),
+  timerLabel: document.getElementById('timerLabel'),
+  timerStatus: document.getElementById('timerStatus'),
+  timerList: document.getElementById('timerList'),
+  stopwatchDisplay: document.getElementById('stopwatchDisplay'),
+  stopwatchStatus: document.getElementById('stopwatchStatus'),
+  btnStartStopwatch: document.getElementById('btnStartStopwatch'),
+  btnPauseStopwatch: document.getElementById('btnPauseStopwatch'),
+  btnResetStopwatch: document.getElementById('btnResetStopwatch'),
+  calculatorForm: document.getElementById('calculatorForm'),
+  calculatorExpression: document.getElementById('calculatorExpression'),
+  calculatorResult: document.getElementById('calculatorResult'),
+  calculatorStatus: document.getElementById('calculatorStatus'),
+  dieVisual: document.getElementById('dieVisual'),
+  dieResult: document.getElementById('dieResult'),
+  dieStatus: document.getElementById('dieStatus'),
+  btnRollDie: document.getElementById('btnRollDie'),
+  coinVisual: document.getElementById('coinVisual'),
+  coinResult: document.getElementById('coinResult'),
+  coinStatus: document.getElementById('coinStatus'),
+  btnFlipCoin: document.getElementById('btnFlipCoin'),
+  btnStartRecording: document.getElementById('btnStartRecording'),
+  btnStopRecording: document.getElementById('btnStopRecording'),
+  recorderStatus: document.getElementById('recorderStatus'),
+  recordingPlayback: document.getElementById('recordingPlayback'),
+  recordingDownload: document.getElementById('recordingDownload'),
+  canvas: document.getElementById('reactorCanvas'),
+  plannerList: document.getElementById('plannerList'),
+  plannerTaskCount: document.getElementById('plannerTaskCount'),
+  taskForm: document.getElementById('taskForm'),
+  taskTitle: document.getElementById('taskTitle'),
+  taskDueAt: document.getElementById('taskDueAt'),
+  taskPriority: document.getElementById('taskPriority'),
+  eventForm: document.getElementById('eventForm'),
+  signalDb: document.getElementById('signalDb'),
+  worldScoutList: document.getElementById('worldScoutList'),
+  worldScoutQuotes: document.getElementById('worldScoutQuotes'),
+  worldScoutInsight: document.getElementById('worldScoutInsight'),
+  worldScoutStatus: document.getElementById('worldScoutStatus'),
+  worldLiveFeed: document.getElementById('worldLiveFeed'),
+  worldLiveInsight: document.getElementById('worldLiveInsight'),
+  worldLiveStatus: document.getElementById('worldLiveStatus'),
+  // Settings & Security Governance modals
+  btnSettings: document.getElementById('btnSettings'),
+  btnSecurity: document.getElementById('btnSecurity'),
+  securityModal: document.getElementById('securityModal'),
+  btnCloseSecurity: document.getElementById('btnCloseSecurity'),
+  btnUnlockMachines: document.getElementById('btnUnlockMachines'),
+  machinesList: document.getElementById('machinesList'),
+  btnRefreshAudit: document.getElementById('btnRefreshAudit'),
+  auditLogList: document.getElementById('auditLogList'),
+  auditIntegrityBadge: document.getElementById('auditIntegrityBadge'),
+  btnEmergencyStop: document.getElementById('btnEmergencyStop'),
+  emergencyBanner: document.getElementById('emergencyBanner'),
+  emergencyBannerReason: document.getElementById('emergencyBannerReason'),
+  btnEmergencyResume: document.getElementById('btnEmergencyResume'),
+  btnCode: document.getElementById('btnCode'),
+  codeModal: document.getElementById('codeModal'),
+  btnCloseCode: document.getElementById('btnCloseCode'),
+  codeWorkspaceLabel: document.getElementById('codeWorkspaceLabel'),
+  codeScriptStatus: document.getElementById('codeScriptStatus'),
+  codeScripts: document.getElementById('codeScripts'),
+  codeMessages: document.getElementById('codeMessages'),
+  codeForm: document.getElementById('codeForm'),
+  codePrompt: document.getElementById('codePrompt'),
+  codeStatus: document.getElementById('codeStatus'),
+  btnCodeSubmit: document.getElementById('btnCodeSubmit'),
+  settingsModal: document.getElementById('settingsModal'),
+  btnCloseSettings: document.getElementById('btnCloseSettings'),
+  btnCancelSettings: document.getElementById('btnCancelSettings'),
+  settingsForm: document.getElementById('settingsForm'),
+  cfgUserName: document.getElementById('cfgUserName'),
+  cfgCity: document.getElementById('cfgCity'),
+  cfgEngine: document.getElementById('cfgEngine'),
+  cfgMicId: document.getElementById('cfgMicId'),
+  cfgLlmProvider: document.getElementById('cfgLlmProvider'),
+  cfgGeminiKey: document.getElementById('cfgGeminiKey'),
+  cfgGeminiLiveModel: document.getElementById('cfgGeminiLiveModel'),
+  cfgGeminiVoice: document.getElementById('cfgGeminiVoice'),
+  cfgGroqKey: document.getElementById('cfgGroqKey'),
+  cfgMistralKey: document.getElementById('cfgMistralKey'),
+  cfgMistralModel: document.getElementById('cfgMistralModel'),
+  cfgOpenRouterKey: document.getElementById('cfgOpenRouterKey'),
+  cfgOpenRouterModel: document.getElementById('cfgOpenRouterModel'),
+  cfgOpenAiKey: document.getElementById('cfgOpenAiKey'),
+  cfgOpenAiModel: document.getElementById('cfgOpenAiModel'),
+  cfgAnthropicKey: document.getElementById('cfgAnthropicKey'),
+  cfgAnthropicModel: document.getElementById('cfgAnthropicModel'),
+  cfgResendKey: document.getElementById('cfgResendKey'),
+  cfgResendFromEmail: document.getElementById('cfgResendFromEmail'),
+  cfgFootballDataKey: document.getElementById('cfgFootballDataKey'),
+  cfgOddsApiKey: document.getElementById('cfgOddsApiKey'),
+  cfgBallDontLieKey: document.getElementById('cfgBallDontLieKey'),
+  cfgTtsVoice: document.getElementById('cfgTtsVoice'),
+};
+
+let notificationToastTimer = 0;
+
+// ---------------- HUD Status & Chat ----------------
+
+function dashboardModalIsOpen() {
+  return [
+    els.codeModal,
+    els.settingsModal,
+    els.securityModal,
+    els.securityCodeModal,
+    els.toolsModal,
+    els.documentsModal,
+    els.machineActionModal,
+  ]
+    .some((modal) => modal && !modal.classList.contains('hidden'));
+}
+
+function showStage(stageId) {
+  const immersive = immersiveStageIds.has(stageId);
+  if (immersive) openDashboard();
+  document.body.classList.toggle('immersive-mode-active', immersive);
+  document.body.classList.toggle('ambience-active', stageId === 'ambienceStage');
+  els.btnTextChat?.classList.toggle('active', stageId === 'textChatStage');
+  for (const id of stageIds) {
+    const stage = document.getElementById(id);
+    if (!stage) continue;
+    if (id === stageId) {
+      stage.classList.remove('hidden');
+      stage.classList.remove('stage-entering');
+      void stage.offsetWidth;
+      stage.classList.add('stage-entering');
+      window.setTimeout(() => stage.classList.remove('stage-entering'), 750);
+    } else {
+      stage.classList.remove('stage-entering');
+      stage.classList.add('hidden');
+    }
+  }
+}
+
+function showHoloformStage() {
+  showStage('globeStage');
+}
+
+function showMediaStage(embedUrl = '') {
+  openDashboard();
+  showStage('mediaStage');
+  if (embedUrl) displayYouTubeMedia(embedUrl);
+}
+
+function openDashboard() {
+  const wasAwake = document.body.classList.contains('dashboard-awake');
+  const wasCollapsing = document.body.classList.contains('dashboard-collapsing');
+  clearTimeout(dashboardCollapseTimer);
+  clearTimeout(dashboardHideTimer);
+  clearTimeout(dashboardRevealTimer);
+  dashboardCollapseTimer = 0;
+  dashboardHideTimer = 0;
+  document.body.classList.remove('dashboard-collapsing');
+  document.body.classList.add('dashboard-awake');
+  if (!wasAwake || wasCollapsing) {
+    document.body.classList.add('dashboard-awakening');
+    dashboardRevealTimer = window.setTimeout(() => {
+      document.body.classList.remove('dashboard-awakening');
+      dashboardRevealTimer = 0;
+    }, 1500);
+    requestAnimationFrame(() => {
+      refreshWorldScout();
+      refreshWorldLive();
+    });
+  }
+}
+
+function scheduleDashboardStandby() {
+  clearTimeout(dashboardCollapseTimer);
+  if (!document.body.classList.contains('dashboard-awake')) return;
+  if (state.sessionActive || state.wakeStarting || state.mode !== 'idle') return;
+
+  dashboardCollapseTimer = window.setTimeout(() => {
+    if (state.sessionActive || state.wakeStarting || state.mode !== 'idle' || dashboardModalIsOpen()) {
+      scheduleDashboardStandby();
+      return;
+    }
+
+    showHoloformStage();
+    document.body.classList.add('dashboard-collapsing');
+    dashboardHideTimer = window.setTimeout(() => {
+      if (state.sessionActive || state.wakeStarting || state.mode !== 'idle' || dashboardModalIsOpen()) {
+        openDashboard();
+        scheduleDashboardStandby();
+        return;
+      }
+      document.body.classList.remove('dashboard-awake', 'dashboard-collapsing');
+      dashboardCollapseTimer = 0;
+      dashboardHideTimer = 0;
+    }, 650);
+  }, STANDBY_INACTIVITY_MS);
+}
+
+function resetConversationInactivityTimer() {
+  clearTimeout(conversationInactivityTimer);
+  conversationInactivityTimer = 0;
+  if (!state.sessionActive) return;
+  conversationInactivityTimer = window.setTimeout(() => {
+    conversationInactivityTimer = 0;
+    if (state.sessionActive) void enterStandbyMode();
+  }, STANDBY_INACTIVITY_MS);
+}
+
+function collapseDashboardImmediately() {
+  clearTimeout(dashboardCollapseTimer);
+  clearTimeout(dashboardHideTimer);
+  clearTimeout(dashboardRevealTimer);
+  dashboardCollapseTimer = 0;
+  dashboardRevealTimer = 0;
+  document.body.classList.remove('dashboard-awakening');
+  showHoloformStage();
+  document.body.classList.add('dashboard-collapsing');
+  dashboardHideTimer = window.setTimeout(() => {
+    if (state.sessionActive || state.wakeStarting || state.mode !== 'idle') {
+      openDashboard();
+      return;
+    }
+    document.body.classList.remove('dashboard-awake', 'dashboard-collapsing');
+    dashboardHideTimer = 0;
+  }, 650);
+}
+
+function syncDashboardPresence() {
+  if (state.sessionActive || state.wakeStarting || state.mode !== 'idle') {
+    openDashboard();
+  } else {
+    scheduleDashboardStandby();
+  }
+}
+
+function setMode(mode, detail = '') {
+  state.mode = mode;
+  const labels = {
+    idle: 'VEILLE',
+    listening: 'ÉCOUTE',
+    thinking: 'ANALYSE',
+    speaking: 'PAROLE',
+  };
+  els.statusTag.textContent = labels[mode] || mode.toUpperCase();
+  if (detail) els.statusDetail.textContent = detail;
+
+  els.connDot.className = 'brand-dot';
+  if (mode === 'listening') els.connDot.classList.add('listening');
+  if (mode === 'speaking' || mode === 'thinking') els.connDot.classList.add('speaking');
+  els.globeStage?.setAttribute(
+    'aria-label',
+    state.sessionActive ? 'Mettre fin à la session vocale Atlas' : 'Activer la conversation avec Atlas'
+  );
+  syncDashboardPresence();
+}
+
+function appendMessage(role, text, metaLabel = null) {
+  const label =
+    metaLabel ||
+    (role === 'user' ? state.config?.userName || 'Vous' : role === 'atlas' ? 'Atlas' : role === 'tool' ? 'Outil' : 'Système');
+  if (els.statusDetail && role !== 'tool') {
+    els.statusDetail.textContent = `${label} : ${text}`;
+  }
+  if (els.textChatLog) {
+    const bubble = document.createElement('div');
+    bubble.className = `chat-bubble ${role}`;
+    const meta = document.createElement('span');
+    meta.className = 'chat-bubble-meta';
+    meta.textContent = label.toUpperCase();
+    const p = document.createElement('p');
+    p.textContent = text;
+    bubble.append(meta, p);
+    els.textChatLog.appendChild(bubble);
+    while (els.textChatLog.children.length > 80) {
+      els.textChatLog.firstElementChild.remove();
+    }
+    els.textChatLog.scrollTop = els.textChatLog.scrollHeight;
+  }
+}
+
+function pushHistory(role, content) {
+  state.history.push({ role, content });
+  if (state.history.length > 24) {
+    state.history = state.history.slice(-24);
+  }
+}
+
+function populateTicker(container, cards, durationSeconds) {
+  container.replaceChildren();
+  if (!cards.length) return;
+
+  const track = document.createElement('div');
+  track.className = container === els.worldLiveFeed ? 'live-track' : 'scout-track';
+  track.style.setProperty('--ticker-duration', `${durationSeconds}s`);
+  const group = document.createElement('div');
+  group.className = 'ticker-group';
+  for (const card of cards) group.appendChild(card);
+  track.appendChild(group);
+  container.appendChild(track);
+  const loopHeight = Math.ceil(Math.max(group.getBoundingClientRect().height, group.scrollHeight));
+  if (!loopHeight) return;
+
+  const copies = Math.min(20, Math.max(4, Math.ceil(container.clientHeight / loopHeight) + 1));
+  for (let index = 1; index < copies; index += 1) {
+    const segment = group.cloneNode(true);
+    segment.setAttribute('aria-hidden', 'true');
+    segment.inert = true;
+    track.appendChild(segment);
+  }
+  track.style.setProperty('--ticker-shift', `${-loopHeight}px`);
+}
+
+function createTickerInsight(className, text) {
+  const card = document.createElement('article');
+  card.className = className;
+  card.textContent = text;
+  return card;
+}
+
+// ---------------- Visual Sync ----------------
+
+(function initVisualSync() {
+  function tick() {
+    const energy = Math.min(1, Math.max(state.micRms * 7, state.outRms * 1.4));
+    if (window.AtlasVisuals) {
+      window.AtlasVisuals.setState(state.mode, energy);
+    }
+    const pct = Math.round(energy * 100);
+    if (els.signalDb) {
+      if (state.mode === 'speaking') {
+        els.signalDb.textContent = 'SYNTHÈSE ACTIVE';
+      } else if (state.sessionActive) {
+        if (state.micWarned && state.micPeakRms < 0.0008) {
+          els.signalDb.textContent = '⚠ MICRO MUET / NON DÉTECTÉ';
+        } else {
+          els.signalDb.textContent = pct > 10 ? `VOIX CAPTÉE (${pct}%)` : `ÉCOUTE (${pct}%)`;
+        }
+      } else if (state.handsFreeEnabled) {
+        els.signalDb.textContent = 'VEILLE MAINS LIBRES';
+      } else {
+        els.signalDb.textContent = 'EN VEILLE';
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+
+function startHudClock() {
+  const maxCacheAgeMs = 6 * 60 * 60 * 1000;
+  const render = () => {
+    if (!els.hudClock) return;
+    if (!hudClockSnapshot) {
+      els.hudClock.textContent = '--:--:--';
+      els.hudClock.title = `Heure du Congo indisponible : ${hudClockError || 'aucune synchronisation réseau n’a été effectuée.'}`;
+      els.hudClock.setAttribute('aria-label', 'Heure du Congo indisponible');
+      return;
+    }
+
+    const elapsed = Math.max(0, performance.now() - hudClockSnapshot.receivedAt);
+    const syncAge = hudClockSnapshot.syncAgeMs + elapsed;
+    if (syncAge > maxCacheAgeMs) {
+      els.hudClock.textContent = '--:--:--';
+      els.hudClock.title = 'Heure du Congo indisponible : la dernière synchronisation est trop ancienne.';
+      els.hudClock.setAttribute('aria-label', 'Heure du Congo indisponible');
+      return;
+    }
+
+    const now = new Date(hudClockSnapshot.epochMs + elapsed);
+    els.hudClock.textContent = new Intl.DateTimeFormat('fr-FR', {
+      timeZone: DEFAULT_TIME_ZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(now);
+    const status = hudClockSnapshot.synchronized
+      ? `Heure du Congo synchronisée via ${hudClockSnapshot.provider}.`
+      : `Heure du Congo estimée depuis la dernière synchronisation réseau (${Math.floor(syncAge / 60000)} min).`;
+    els.hudClock.title = hudClockSnapshot.error ? `${status} ${hudClockSnapshot.error}` : status;
+    els.hudClock.setAttribute('aria-label', `${status} ${els.hudClock.textContent}`);
+  };
+
+  const synchronize = async () => {
+    try {
+      const response = await fetch('/api/time');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Erreur serveur (${response.status}).`);
+      const epochMs = Date.parse(data.iso);
+      if (!Number.isFinite(epochMs)) throw new Error('L’heure reçue du serveur est invalide.');
+      hudClockError = '';
+      hudClockSnapshot = {
+        epochMs,
+        receivedAt: performance.now(),
+        syncAgeMs: Math.max(0, Number(data.syncAgeMs) || 0),
+        synchronized: Boolean(data.synchronized),
+        provider: data.provider || 'réseau',
+        error: '',
+      };
+    } catch (error) {
+      hudClockError = error.message;
+      if (hudClockSnapshot) hudClockSnapshot.error = `Actualisation impossible : ${error.message}`;
+    }
+    render();
+  };
+
+  synchronize();
+  clearInterval(hudClockRenderTimer);
+  clearInterval(hudClockSyncTimer);
+  hudClockRenderTimer = window.setInterval(render, 1000);
+  hudClockSyncTimer = window.setInterval(synchronize, 60_000);
+}
+
+function getHudClockDate() {
+  if (!hudClockSnapshot) return null;
+  const age = hudClockSnapshot.syncAgeMs + Math.max(0, performance.now() - hudClockSnapshot.receivedAt);
+  if (age > 6 * 60 * 60 * 1000) return null;
+  return new Date(hudClockSnapshot.epochMs + Math.max(0, performance.now() - hudClockSnapshot.receivedAt));
+}
+
+function weatherIconFor(code) {
+  if (code === 0) return '☀';
+  if ([1, 2, 3].includes(code)) return '☁';
+  if ([45, 48].includes(code)) return '≋';
+  if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return '☂';
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return '❄';
+  if ([95, 96, 99].includes(code)) return '⚡';
+  return '◌';
+}
+
+function setWeatherStatus(status, icon = '◌') {
+  if (els.weatherTemperature) els.weatherTemperature.textContent = '--°';
+  if (els.weatherPlace) els.weatherPlace.textContent = status;
+  if (els.weatherIcon) els.weatherIcon.textContent = icon;
+  if (els.taskWeatherTemperature) els.taskWeatherTemperature.textContent = '--°';
+  if (els.taskWeatherPlace) els.taskWeatherPlace.textContent = status;
+  if (els.taskWeatherIcon) els.taskWeatherIcon.textContent = icon;
+  if (els.taskWeatherCondition) els.taskWeatherCondition.textContent = 'Données météo en attente';
+}
+
+async function loadWeatherForDeviceLocation(location) {
+  const query = new URLSearchParams({
+    latitude: String(location.latitude),
+    longitude: String(location.longitude),
+  });
+  const response = await fetch(`/api/weather?${query}`, { signal: AbortSignal.timeout(15000) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Météo indisponible.');
+
+  if (els.weatherTemperature) {
+    els.weatherTemperature.textContent = `${Math.round(data.temperatureC)}°`;
+  }
+  if (els.weatherPlace) els.weatherPlace.textContent = 'APPAREIL';
+  if (els.weatherIcon) els.weatherIcon.textContent = weatherIconFor(data.weatherCode);
+  if (els.taskWeatherTemperature) els.taskWeatherTemperature.textContent = `${Math.round(data.temperatureC)}°`;
+  if (els.taskWeatherPlace) els.taskWeatherPlace.textContent = 'APPAREIL';
+  if (els.taskWeatherIcon) els.taskWeatherIcon.textContent = weatherIconFor(data.weatherCode);
+  if (els.taskWeatherCondition) {
+    els.taskWeatherCondition.textContent = `${data.condition} · Ressenti ${Math.round(data.feelsLikeC)}°`;
+  }
+  if (els.weatherWidget) {
+    els.weatherWidget.title = `${data.condition} · Ressenti ${Math.round(data.feelsLikeC)}° · Position de l’appareil`;
+  }
+  if (els.taskWeatherWidget) {
+    els.taskWeatherWidget.title = `${data.condition} · Ressenti ${Math.round(data.feelsLikeC)}° · Position de l’appareil`;
+  }
+}
+
+function refreshDeviceWeather() {
+  if (!navigator.geolocation) {
+    setWeatherStatus('GÉOLOCALISATION INDISPONIBLE');
+    return;
+  }
+
+  setWeatherStatus('LOCALISATION…');
+  navigator.geolocation.getCurrentPosition(
+    async ({ coords }) => {
+      const location = { latitude: coords.latitude, longitude: coords.longitude };
+      state.deviceLocation = location;
+      try {
+        await loadWeatherForDeviceLocation(location);
+      } catch (error) {
+        setWeatherStatus('MÉTÉO INDISPONIBLE');
+        if (els.weatherWidget) els.weatherWidget.title = error.message;
+        if (els.taskWeatherWidget) els.taskWeatherWidget.title = error.message;
+      }
+    },
+    (error) => {
+      const status = error.code === error.PERMISSION_DENIED
+        ? 'POSITION REFUSÉE'
+        : error.code === error.TIMEOUT
+          ? 'POSITION TROP LENTE'
+          : 'POSITION INDISPONIBLE';
+      setWeatherStatus(status);
+      if (els.weatherWidget) {
+        els.weatherWidget.title = 'Autorisez la localisation de cet appareil dans le navigateur, puis rechargez Atlas.';
+      }
+      if (els.taskWeatherWidget) {
+        els.taskWeatherWidget.title = 'Autorisez la localisation de cet appareil dans le navigateur, puis rechargez Atlas.';
+      }
+    },
+    { enableHighAccuracy: false, maximumAge: 600000, timeout: 12000 }
+  );
+}
+
+function startDeviceWeather() {
+  refreshDeviceWeather();
+  clearInterval(weatherRefreshTimer);
+  weatherRefreshTimer = window.setInterval(refreshDeviceWeather, 15 * 60 * 1000);
+}
+
+function updateTimerNotificationPermission() {
+  if (!els.timerNotificationButton || !els.timerNotificationHint) return;
+  if (!('Notification' in window)) {
+    els.timerNotificationButton.disabled = true;
+    els.timerNotificationButton.textContent = 'NOTIFICATIONS INDISPONIBLES';
+    els.timerNotificationHint.textContent = 'Ce navigateur ne prend pas en charge les notifications système.';
+  } else if (Notification.permission === 'granted') {
+    els.timerNotificationButton.disabled = true;
+    els.timerNotificationButton.textContent = 'NOTIFICATIONS ACTIVÉES';
+    els.timerNotificationHint.textContent = 'Atlas affichera une notification visuelle à la fin du minuteur.';
+  } else if (Notification.permission === 'denied') {
+    els.timerNotificationButton.disabled = true;
+    els.timerNotificationButton.textContent = 'AUTORISATION REFUSÉE';
+    els.timerNotificationHint.textContent = 'Autorisez les notifications Atlas dans les paramètres du navigateur.';
+  } else {
+    els.timerNotificationButton.disabled = false;
+    els.timerNotificationButton.textContent = 'ACTIVER LES NOTIFICATIONS';
+    els.timerNotificationHint.textContent = 'Alertes visuelles uniquement; Atlas ne parlera pas à la fin du minuteur.';
+  }
+}
+
+function showTimerNotification(message) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const notification = new Notification('Atlas · Minuteur terminé', { body: message });
+      notification.onclick = () => window.focus();
+      return;
+    } catch {
+      // Fall back to the in-page alert when the browser blocks system notifications.
+    }
+  }
+  if (!els.notificationToast) return;
+  els.notificationToast.textContent = message;
+  els.notificationToast.classList.remove('hidden');
+  window.clearTimeout(notificationToastTimer);
+  notificationToastTimer = window.setTimeout(() => {
+    els.notificationToast.classList.add('hidden');
+  }, 8000);
+}
+
+// ---------------- Config & Telemetry ----------------
+
+async function loadConfig() {
+  const res = await fetch('/api/config', {
+    headers: { 'X-Atlas-Security-Session': state.settingsSecurityToken },
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Impossible de charger les paramètres.');
+  state.config = data.config;
+  state.ttsVoices = data.ttsVoices || [];
+
+  // Populate settings inputs
+  els.cfgUserName.value = state.config.userName || '';
+  els.cfgCity.value = state.config.city || 'Brazzaville';
+  els.cfgEngine.value = state.config.engine || 'auto';
+  if (els.cfgLlmProvider) els.cfgLlmProvider.value = state.config.llmProvider || 'auto';
+  els.cfgGeminiKey.value = state.config.geminiKeyPreview || '';
+  els.cfgGeminiLiveModel.value = state.config.geminiLiveModel || 'gemini-4-live';
+  els.cfgGeminiVoice.value = state.config.geminiVoice || 'Charon';
+  els.cfgGroqKey.value = state.config.groqKeyPreview || '';
+  if (els.cfgMistralKey) els.cfgMistralKey.value = state.config.mistralKeyPreview || '';
+  if (els.cfgMistralModel) els.cfgMistralModel.value = state.config.mistralModel || 'mistral-small-latest';
+  if (els.cfgOpenRouterKey) els.cfgOpenRouterKey.value = state.config.openRouterKeyPreview || '';
+  if (els.cfgOpenRouterModel) els.cfgOpenRouterModel.value = state.config.openRouterModel || 'meta-llama/llama-3.3-70b-instruct:free';
+  if (els.cfgOpenAiKey) els.cfgOpenAiKey.value = state.config.openAiKeyPreview || '';
+  if (els.cfgOpenAiModel) els.cfgOpenAiModel.value = state.config.openAiModel || 'gpt-4.1-mini';
+  if (els.cfgAnthropicKey) els.cfgAnthropicKey.value = state.config.anthropicKeyPreview || '';
+  if (els.cfgAnthropicModel) els.cfgAnthropicModel.value = state.config.anthropicModel || 'claude-sonnet-4-5';
+  if (els.cfgResendKey) els.cfgResendKey.value = state.config.resendKeyPreview || '';
+  if (els.cfgResendFromEmail) els.cfgResendFromEmail.value = state.config.resendFromEmail || '';
+  if (els.cfgFootballDataKey) els.cfgFootballDataKey.value = state.config.footballDataKeyPreview || '';
+  if (els.cfgOddsApiKey) els.cfgOddsApiKey.value = state.config.oddsApiKeyPreview || '';
+  if (els.cfgBallDontLieKey) els.cfgBallDontLieKey.value = state.config.ballDontLieKeyPreview || '';
+
+  els.cfgTtsVoice.innerHTML = '';
+  for (const v of state.ttsVoices) {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.textContent = v.label;
+    els.cfgTtsVoice.appendChild(opt);
+  }
+  els.cfgTtsVoice.value = state.config.ttsVoice || 'fr-FR-HenriNeural';
+  await refreshMicrophones();
+}
+
+async function refreshMicrophones() {
+  if (!navigator.mediaDevices?.enumerateDevices || !els.cfgMicId) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const mics = devices.filter((d) => d.kind === 'audioinput');
+    els.cfgMicId.innerHTML = '<option value="">Microphone par défaut du système</option>';
+    mics.forEach((m, i) => {
+      const opt = document.createElement('option');
+      opt.value = m.deviceId;
+      opt.textContent = m.label || `Microphone ${i + 1}`;
+      els.cfgMicId.appendChild(opt);
+    });
+    els.cfgMicId.value = state.selectedMicId || '';
+  } catch {
+    // ignore before mic permission
+  }
+}
+
+function formatPlannerDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleString('fr-FR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: DEFAULT_TIME_ZONE,
+  });
+}
+
+function dateTimeLocalToCongoISOString(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!match) return null;
+  const [, year, month, day, hour, minute] = match;
+  const wallTime = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
+  let timestamp = wallTime;
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: DEFAULT_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(
+      formatter.formatToParts(new Date(timestamp))
+        .filter((part) => part.type !== 'literal')
+        .map((part) => [part.type, Number(part.value)])
+    );
+    const representedWallTime = Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      parts.hour,
+      parts.minute,
+      parts.second
+    );
+    const adjusted = wallTime - (representedWallTime - timestamp);
+    if (adjusted === timestamp) break;
+    timestamp = adjusted;
+  }
+  return new Date(timestamp).toISOString();
+}
+
+async function refreshPlanner() {
+  if (!els.plannerList) return;
+  try {
+    const response = await fetch('/api/planner');
+    const data = await response.json();
+    els.plannerList.replaceChildren();
+    const openTaskCount = data.tasks.filter((task) => !task.done).length;
+    if (els.plannerTaskCount) {
+      els.plannerTaskCount.textContent = `${openTaskCount} tâche${openTaskCount === 1 ? '' : 's'}`;
+    }
+    if (plannerTab === 'tasks') {
+      if (!data.tasks.length) {
+        els.plannerList.innerHTML = '<div class="intel-empty">Aucune tâche pour le moment.</div>';
+        return;
+      }
+      for (const task of data.tasks) {
+        const row = document.createElement('div');
+        row.className = `planner-item ${task.priority || 'normal'}${task.done ? ' done' : ''}`;
+        const check = document.createElement('button');
+        check.type = 'button';
+        check.className = 'planner-check';
+        check.textContent = task.done ? '✓' : '';
+        check.title = task.done ? 'Rouvrir la tâche' : 'Marquer terminée';
+        check.addEventListener('click', async () => {
+          await fetch(`/api/planner/tasks/${encodeURIComponent(task.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ done: !task.done }),
+          });
+          refreshPlanner();
+        });
+        const titleWrap = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'planner-item-title';
+        title.textContent = task.title;
+        const meta = document.createElement('div');
+        meta.className = 'planner-item-meta';
+        meta.textContent = `${task.priority === 'high' ? 'Priorité élevée' : task.priority === 'low' ? 'Priorité basse' : 'Priorité normale'}${task.dueAt ? ` · ${formatPlannerDate(task.dueAt)}` : ''}`;
+        titleWrap.append(title, meta);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'planner-delete';
+        remove.textContent = '×';
+        remove.title = 'Supprimer';
+        remove.addEventListener('click', async () => {
+          await fetch(`/api/planner/tasks/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+          refreshPlanner();
+        });
+        row.append(check, titleWrap, remove);
+        els.plannerList.appendChild(row);
+      }
+    } else {
+      if (!data.events.length) {
+        els.plannerList.innerHTML = '<div class="intel-empty">Aucun rendez-vous à venir.</div>';
+        return;
+      }
+      for (const event of data.events) {
+        const row = document.createElement('div');
+        row.className = 'planner-item';
+        const marker = document.createElement('span');
+        marker.className = 'planner-check';
+        marker.textContent = '•';
+        const titleWrap = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'planner-item-title';
+        title.textContent = event.title;
+        const meta = document.createElement('div');
+        meta.className = 'planner-item-meta';
+        meta.textContent = `${formatPlannerDate(event.startAt)}${event.location ? ` · ${event.location}` : ''}`;
+        titleWrap.append(title, meta);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'planner-delete';
+        remove.textContent = '×';
+        remove.title = 'Supprimer';
+        remove.addEventListener('click', async () => {
+          await fetch(`/api/planner/events/${encodeURIComponent(event.id)}`, { method: 'DELETE' });
+          refreshPlanner();
+        });
+        row.append(marker, titleWrap, remove);
+        els.plannerList.appendChild(row);
+      }
+    }
+  } catch {
+    els.plannerList.textContent = 'Impossible de charger le gestionnaire.';
+  }
+}
+
+let worldScoutRefreshing = false;
+let worldScoutHasData = false;
+
+async function refreshWorldScout() {
+  if (!els.worldScoutList) return;
+  if (worldScoutRefreshing) return;
+  worldScoutRefreshing = true;
+  try {
+    const response = await fetch('/api/world-scout', { signal: AbortSignal.timeout(20000) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'World Scout indisponible.');
+    const opportunities = Array.isArray(data.opportunities) ? data.opportunities : [];
+    const sourceWarnings = Array.isArray(data.sourceWarnings) ? data.sourceWarnings : [];
+
+    els.worldScoutQuotes?.replaceChildren();
+    for (const quote of data.quotes || []) {
+      const card = document.createElement('div');
+      card.className = `scout-quote ${quote.changePercent >= 0 ? 'up' : 'down'}`;
+      const label = document.createElement('span');
+      label.textContent = quote.label;
+      const value = document.createElement('strong');
+      value.textContent = `${quote.changePercent >= 0 ? '+' : ''}${quote.changePercent}%`;
+      const meter = document.createElement('div');
+      meter.className = 'scout-quote-meter';
+      meter.setAttribute('aria-label', `Variation ${quote.changePercent}%`);
+      const bar = document.createElement('span');
+      bar.style.setProperty('--quote-scale', String(Math.max(0.08, Math.min(1, Math.abs(quote.changePercent) / 1.5))));
+      meter.appendChild(bar);
+      card.append(label, value, meter);
+      els.worldScoutQuotes.appendChild(card);
+    }
+
+    if (!opportunities.length) {
+      els.worldScoutList.textContent = sourceWarnings.length
+        ? 'Des flux de veille sont temporairement indisponibles; Atlas réessaiera automatiquement.'
+        : 'Aucune opportunité exploitable dans les sources disponibles.';
+      els.worldScoutInsight.textContent = sourceWarnings.length
+        ? 'Analyse partielle : Atlas attend le rétablissement des sources avant de proposer une piste.'
+        : 'Atlas n’a pas repéré de piste suffisamment étayée pour vous en proposer une.';
+    } else {
+      const cards = [];
+      for (const item of opportunities.slice(0, 10)) {
+        const card = document.createElement('article');
+        card.className = 'scout-item';
+        const meta = document.createElement('div');
+        meta.className = 'scout-meta';
+        const category = document.createElement('span');
+        category.textContent = ({
+          public: 'Appels d’offres',
+          commercial: 'Marchés',
+          economics: 'Économie',
+          revenue: 'Idée légale',
+          stocks: 'Bourse',
+        })[item.category] || item.category;
+        const source = document.createElement('span');
+        source.textContent = item.source || 'Source mondiale';
+        meta.append(category, source);
+        const title = document.createElement('a');
+        title.className = 'scout-title';
+        title.href = item.link;
+        title.target = '_blank';
+        title.rel = 'noopener noreferrer';
+        title.textContent = item.title;
+        card.append(meta, title);
+        if (item.description) {
+          const description = document.createElement('p');
+          description.textContent = item.description;
+          card.appendChild(description);
+        }
+        cards.push(card);
+      }
+      const recentOpportunities = opportunities
+        .filter((item) => item.publishedAt && Number.isFinite(Date.parse(item.publishedAt)))
+        .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+      const proposed = recentOpportunities[0] || opportunities[0];
+      const publishedTime = proposed.publishedAt ? Date.parse(proposed.publishedAt) : NaN;
+      const isRecent = Number.isFinite(publishedTime) && Date.now() - publishedTime < 7 * 24 * 60 * 60 * 1000;
+      const categoryLabel = ({
+        public: 'marchés publics',
+        commercial: 'marchés commerciaux',
+        economics: 'économie',
+        revenue: 'idée de revenu',
+        stocks: 'marchés financiers',
+      })[proposed.category] || 'opportunité';
+      const dateLabel = Number.isFinite(publishedTime)
+        ? `, publiée le ${new Date(publishedTime).toLocaleDateString('fr-FR', { timeZone: DEFAULT_TIME_ZONE })}`
+        : '';
+      els.worldScoutInsight.textContent = isRecent
+        ? `Piste à examiner · ${categoryLabel} : « ${proposed.title} »${dateLabel}. Atlas recommande de vérifier les critères et délais à la source.`
+        : `Piste à vérifier · ${categoryLabel} : « ${proposed.title} ». Aucune opportunité récente n’est confirmée par les dates disponibles.`;
+      cards.unshift(createTickerInsight('scout-insight-item', els.worldScoutInsight.textContent));
+      populateTicker(els.worldScoutList, cards, Math.max(26, cards.length * 5));
+    }
+    const updated = new Date(data.updatedAt).toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: DEFAULT_TIME_ZONE,
+    });
+    const warningText = sourceWarnings.length ? ` · ${sourceWarnings.length} flux partiel(s)` : '';
+    els.worldScoutStatus.textContent = `Veille automatique · vérifiée à ${updated}${warningText} · données à confirmer à la source`;
+    worldScoutHasData = true;
+  } catch (error) {
+    if (!worldScoutHasData) {
+      els.worldScoutList.textContent = error.message;
+      els.worldScoutInsight.textContent = 'L’analyse automatique reprendra lorsque les sources seront accessibles.';
+    }
+    els.worldScoutStatus.textContent = `Actualisation automatique en échec · ${error.message}`;
+  } finally {
+    worldScoutRefreshing = false;
+  }
+}
+
+function setupWorldScout() {
+  const refreshWhenVisible = () => {
+    if (document.visibilityState === 'visible') refreshWorldScout();
+  };
+  refreshWorldScout();
+  setInterval(refreshWhenVisible, 15 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshWorldScout();
+  });
+}
+
+let worldLiveSeen = new Set();
+let worldLiveRefreshing = false;
+let worldLiveHasData = false;
+
+async function refreshWorldLive() {
+  if (!els.worldLiveFeed) return;
+  if (worldLiveRefreshing) return;
+  worldLiveRefreshing = true;
+  try {
+    const response = await fetch('/api/world-live', { signal: AbortSignal.timeout(20000) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'WORLD LIVE est momentanément indisponible.');
+
+    const labels = {
+      politics: 'Politique & diplomatie',
+      conflicts: 'Guerres & conflits',
+      economy: 'Économie & marchés',
+      science: 'Sciences & technologies',
+      health: 'Santé & environnement',
+      sports: 'Sports & événements',
+    };
+    const nextSeen = new Set();
+    const articles = Array.isArray(data.articles) ? data.articles : [];
+    if (!articles.length) {
+      els.worldLiveFeed.textContent = 'Aucune actualité disponible dans les sources pour le moment.';
+      els.worldLiveInsight.textContent = 'Atlas n’a pas de signal d’actualité suffisamment étayé à vous recommander.';
+      els.worldLiveStatus.textContent = data.failedSources
+        ? `Veille partielle · ${data.failedSources} flux indisponible(s)`
+        : 'Veille automatique · aucune donnée dans les sources';
+      worldLiveSeen = nextSeen;
+      worldLiveHasData = true;
+      return;
+    }
+
+    const rankedArticles = articles
+      .map((article) => {
+        const headline = article.title.toLowerCase();
+        const urgency = /\b(war|attack|killed|ceasefire|election|president|minister|earthquake|crash|emergency|sanction|crisis|conflict|strike|summit|guerre|attaque|conflit|crise|séisme|élection)\b/i.test(headline) ? 4 : 0;
+        const publishedTime = Date.parse(article.publishedAt || '');
+        const ageHours = Number.isFinite(publishedTime) ? Math.max(0, (Date.now() - publishedTime) / 3600000) : 48;
+        const recency = ageHours < 1 ? 3 : ageHours < 6 ? 2 : ageHours < 24 ? 1 : 0;
+        return { article, score: urgency + recency };
+      })
+      .sort((a, b) => b.score - a.score ||
+        (Date.parse(b.article.publishedAt || '') || 0) - (Date.parse(a.article.publishedAt || '') || 0))
+      .slice(0, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 3 : 10);
+    const proposedStories = rankedArticles.slice(0, 2).map(({ article }) => `« ${article.title} »`);
+    const firstPriority = rankedArticles[0];
+    els.worldLiveInsight.textContent = firstPriority.score >= 4
+      ? `À suivre en priorité · ${proposedStories.join(' · ')}. Sélection automatique selon l’urgence des titres et leur fraîcheur; vérifiez les sources.`
+      : `Sujet récent à surveiller · ${proposedStories.join(' · ')}. Sélection automatique selon la fraîcheur des informations; vérifiez les sources.`;
+    const cards = [
+      createTickerInsight('live-insight-item', els.worldLiveInsight.textContent),
+    ];
+
+    for (const { article, score } of rankedArticles) {
+      nextSeen.add(article.link);
+      const card = document.createElement('article');
+      card.className = 'live-item';
+      if (score >= 4) card.classList.add('priority');
+      const meta = document.createElement('div');
+      meta.className = 'live-meta';
+      const topic = document.createElement('span');
+      topic.textContent = labels[article.topic] || 'International';
+      const source = document.createElement('span');
+      source.textContent = article.source;
+      meta.append(topic, source);
+      const headline = document.createElement('a');
+      headline.className = 'live-headline';
+      headline.href = article.link;
+      headline.target = '_blank';
+      headline.rel = 'noopener noreferrer';
+      headline.textContent = article.title;
+      card.append(meta, headline);
+
+      const footer = document.createElement('div');
+      footer.className = 'live-footer';
+      if (score >= 4) {
+        const priority = document.createElement('span');
+        priority.className = 'live-priority';
+        priority.textContent = 'À SUIVRE';
+        footer.appendChild(priority);
+      }
+      const timestamp = document.createElement('time');
+      if (article.publishedAt) {
+        timestamp.dateTime = article.publishedAt;
+        timestamp.textContent = new Date(article.publishedAt).toLocaleString('fr-FR', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: DEFAULT_TIME_ZONE,
+        });
+      } else {
+        timestamp.textContent = 'Date non précisée';
+      }
+      footer.appendChild(timestamp);
+      if (!worldLiveSeen.has(article.link) && article.publishedAt &&
+          Date.now() - new Date(article.publishedAt).getTime() < 10 * 60 * 1000) {
+        const fresh = document.createElement('span');
+        fresh.className = 'live-new';
+        fresh.textContent = 'RÉCENT';
+        footer.appendChild(fresh);
+      }
+      card.appendChild(footer);
+      cards.push(card);
+    }
+
+    if (cards.length) {
+      populateTicker(els.worldLiveFeed, cards, Math.max(32, cards.length * 7));
+    }
+    worldLiveSeen = nextSeen;
+    const updated = new Date(data.updatedAt).toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: DEFAULT_TIME_ZONE,
+    });
+    const warningText = data.failedSources ? ` · ${data.failedSources} flux indisponible(s)` : '';
+    els.worldLiveStatus.textContent = `Veille mondiale automatique · vérifiée à ${updated}${warningText}`;
+    worldLiveHasData = true;
+  } catch (error) {
+    if (!worldLiveHasData) {
+      els.worldLiveFeed.textContent = error.message;
+      els.worldLiveInsight.textContent = 'L’analyse automatique reprendra lorsque les sources seront accessibles.';
+    }
+    els.worldLiveStatus.textContent = `Actualisation automatique en échec · ${error.message}`;
+  } finally {
+    worldLiveRefreshing = false;
+  }
+}
+
+function setupWorldLive() {
+  const refreshWhenVisible = () => {
+    if (document.visibilityState === 'visible') refreshWorldLive();
+  };
+  refreshWorldLive();
+  setInterval(refreshWhenVisible, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshWorldLive();
+  });
+}
+
+function answerMachineAction(approved) {
+  if (!pendingMachineActionId) return;
+  const ws = state.eventsWs;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'machine_action_confirmation_response',
+      requestId: pendingMachineActionId,
+      approved,
+    }));
+  }
+  pendingMachineActionId = '';
+  clearTimeout(machineActionTimeout);
+  machineActionTimeout = 0;
+  els.machineActionModal.classList.add('hidden');
+}
+
+function showMachineActionConfirmation(message) {
+  const ws = state.eventsWs;
+  if (!message.requestId || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (pendingMachineActionId) {
+    ws.send(JSON.stringify({
+      type: 'machine_action_confirmation_response',
+      requestId: message.requestId,
+      approved: false,
+    }));
+    return;
+  }
+
+  const labels = {
+    open_folder: 'ouvrir un dossier',
+    launch_application: 'lancer une application',
+    interact_with_application: 'interagir avec une application',
+    start_ambience: 'ouvrir le mode ambiance et démarrer la musique locale',
+    open_url: 'ouvrir un site web',
+    manage_tasks: 'modifier le gestionnaire de tâches',
+    manage_events: 'modifier l’agenda',
+    send_email: 'envoyer cet e-mail via Resend',
+    manage_finance_operation: 'valider cette opération financière / transaction',
+    run_isolated_code: 'exécuter ce script JavaScript dans le bac à sable isolé',
+  };
+  pendingMachineActionId = message.requestId;
+  els.machineActionDescription.textContent =
+    `Atlas demande votre validation humaine pour ${labels[message.toolName] || 'effectuer une action sur cet appareil'}.`;
+  if (message.toolName === 'manage_finance_operation') {
+    const a = message.args || {};
+    els.machineActionDetails.textContent = [
+      `Opération : ${a.operationType || 'transaction'} (${a.action || 'record'})`,
+      `Montant   : ${a.amount ?? '--'} ${a.currency || 'XAF'}`,
+      `Tiers     : ${a.counterparty || 'Non spécifié'}`,
+      `Libellé   : ${a.description || ''}`,
+      a.id ? `Référence : ${a.id}` : null,
+    ].filter(Boolean).join('\n');
+  } else {
+    els.machineActionDetails.textContent = JSON.stringify(message.args || {}, null, 2);
+  }
+  els.machineActionModal.classList.remove('hidden');
+  clearTimeout(machineActionTimeout);
+  machineActionTimeout = window.setTimeout(() => answerMachineAction(false), 44000);
+}
+
+function connectEventsSocket() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
+  state.eventsWs = ws;
+  ws.onmessage = async (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'machine_action_confirmation_required') {
+        showMachineActionConfirmation(msg);
+      } else if (msg.type === 'timer_done') {
+        appendMessage('atlas', `⏰ ${msg.message}`, 'ALERTE MINUTEUR');
+        showTimerNotification(msg.message);
+      } else if ((msg.type === 'chess_open' || msg.type === 'chess_update') && window.AtlasChess) {
+        showStage('chessStage');
+        window.AtlasChess.openAndSync(msg.state);
+      } else if (msg.type === 'checkers_open' && window.AtlasCheckers) {
+        showStage('checkersStage');
+        window.AtlasCheckers.openAndSync(msg.state);
+      } else if ((msg.type === 'tic_tac_toe_open' || msg.type === 'tic_tac_toe_update') && window.AtlasBoardGames) {
+        showStage('ticTacToeStage');
+        window.AtlasBoardGames.openTicTacToe(false).then(() => {});
+      } else if ((msg.type === 'connect_four_open' || msg.type === 'connect_four_update') && window.AtlasBoardGames) {
+        showStage('connectFourStage');
+        window.AtlasBoardGames.openConnectFour(false).then(() => {});
+      } else if ((msg.type === 'battleship_open' || msg.type === 'battleship_update') && window.AtlasBoardGames) {
+        openDashboard();
+        showStage('battleshipStage');
+        window.AtlasBoardGames.openBattleship(false).then(() => {});
+      } else if ((msg.type === 'minesweeper_open' || msg.type === 'minesweeper_update') && window.AtlasBoardGames) {
+        openDashboard();
+        showStage('minesweeperStage');
+        window.AtlasBoardGames.openMinesweeper(false).then(() => {});
+      } else if (msg.type === 'planner_update') {
+        refreshPlanner();
+      } else if (msg.type === 'randomizer_roll') {
+        if (msg.kind === 'dice') {
+          openToolsModal('dice');
+          void rollDie(msg.value);
+        } else if (msg.kind === 'coin') {
+          openToolsModal('coin');
+          void flipCoin(msg.value);
+        }
+      } else if (msg.type === 'show_tools') {
+        openToolsModal(msg.section || 'all');
+      } else if (msg.type === 'show_media') {
+        showMediaStage(msg.embedUrl || '');
+      } else if (msg.type === 'show_ambience') {
+        openDashboard();
+        showStage('ambienceStage');
+        const status = document.getElementById('ambienceStatus');
+        if (status) status.textContent = msg.status || 'Ambiance lounge';
+      } else if (msg.type === 'ambience_status') {
+        const status = document.getElementById('ambienceStatus');
+        if (status) status.textContent = msg.status || '';
+      } else if (msg.type === 'show_documents') {
+        openDocumentsModal();
+      } else if (msg.type === 'show_holoform') {
+        showHoloformStage();
+      } else if (msg.type === 'emergency_stop') {
+        applyEmergencyUiState(msg);
+      } else if (msg.type === 'emergency_resume') {
+        applyEmergencyUiState({ active: false });
+      }
+    } catch {
+      // ignore
+    }
+  };
+  ws.onclose = () => {
+    if (state.eventsWs === ws) state.eventsWs = null;
+    if (pendingMachineActionId) {
+      pendingMachineActionId = '';
+      clearTimeout(machineActionTimeout);
+      machineActionTimeout = 0;
+      els.machineActionModal.classList.add('hidden');
+    }
+    setTimeout(connectEventsSocket, 3000);
+  };
+}
+
+// ---------------- Audio Helpers ----------------
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function base64ToUint8Array(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function encodeWavFromInt16Chunks(chunks, sampleRate = 16000) {
+  let totalSamples = 0;
+  for (const c of chunks) totalSamples += c.length;
+
+  const buffer = new ArrayBuffer(44 + totalSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + totalSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM
+  view.setUint16(20, 1, true); // linear PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, totalSamples * 2, true);
+
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      view.setInt16(offset, chunk[i], true);
+      offset += 2;
+    }
+  }
+  return buffer;
+}
+
+function stopAllPlayback() {
+  // Stop Gemini Live queued PCM buffers
+  for (const src of state.activeSources) {
+    try {
+      src.stop();
+    } catch {
+      // already stopped
+    }
+  }
+  state.activeSources = [];
+  if (state.playCtx) {
+    state.nextPlayTime = state.playCtx.currentTime;
+  }
+
+  // Stop HTMLAudioElement (Edge TTS)
+  if (state.currentAudioEl) {
+    state.currentAudioEl.pause();
+    state.currentAudioEl = null;
+  }
+
+  // Stop browser TTS
+  if ('speechSynthesis' in window) {
+    browserSpeechRequestId += 1;
+    window.speechSynthesis.cancel();
+  }
+  state.outRms = 0;
+}
+
+function firstFrenchVoice(voices) {
+  return voices.find((voice) => voice.lang.toLowerCase().startsWith('fr')) || null;
+}
+
+let browserFrenchVoice = null;
+let browserFrenchVoicePromise = null;
+
+function waitForFrenchVoice() {
+  const synth = window.speechSynthesis;
+  if (browserFrenchVoice) return Promise.resolve(browserFrenchVoice);
+  if (browserFrenchVoicePromise) return browserFrenchVoicePromise;
+
+  const firstVoice = firstFrenchVoice(synth.getVoices());
+  if (firstVoice) {
+    browserFrenchVoice = firstVoice;
+    return Promise.resolve(firstVoice);
+  }
+
+  browserFrenchVoicePromise = new Promise((resolve) => {
+    let timeout = 0;
+    let settled = false;
+    const finish = (voice) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      synth.removeEventListener('voiceschanged', onVoicesChanged);
+      if (voice) browserFrenchVoice = voice;
+      browserFrenchVoicePromise = null;
+      resolve(voice || firstFrenchVoice(synth.getVoices()));
+    };
+    const onVoicesChanged = () => {
+      const voice = firstFrenchVoice(synth.getVoices());
+      if (voice) finish(voice);
+    };
+    synth.addEventListener('voiceschanged', onVoicesChanged);
+    timeout = window.setTimeout(() => finish(firstFrenchVoice(synth.getVoices())), 5000);
+  });
+  return browserFrenchVoicePromise;
+}
+
+if ('speechSynthesis' in window) void waitForFrenchVoice();
+
+function speakBrowser(text) {
+  return new Promise((resolve) => {
+    if (state.mutedOutput || !('speechSynthesis' in window)) {
+      resolve();
+      return;
+    }
+    const requestId = ++browserSpeechRequestId;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'fr-FR';
+    utter.rate = 1.04;
+    utter.pitch = 0.94;
+    const finish = () => {
+      if (requestId === browserSpeechRequestId) state.outRms = 0;
+      resolve();
+    };
+    utter.onend = finish;
+    utter.onerror = finish;
+    waitForFrenchVoice().then((voice) => {
+      if (requestId !== browserSpeechRequestId || state.mutedOutput) {
+        resolve();
+        return;
+      }
+      if (voice) utter.voice = voice;
+      setMode('speaking', 'Atlas répond...');
+      state.outRms = 0.35;
+      window.speechSynthesis.speak(utter);
+    });
+  });
+}
+
+function playBase64Audio(b64, mimeType = 'audio/mpeg') {
+  return new Promise((resolve) => {
+    if (state.mutedOutput) {
+      resolve();
+      return;
+    }
+    stopAllPlayback();
+    const audio = new Audio(`data:${mimeType};base64,${b64}`);
+    state.currentAudioEl = audio;
+    setMode('speaking', 'Atlas parle...');
+    state.outRms = 0.42;
+
+    const pulse = setInterval(() => {
+      state.outRms = 0.25 + Math.random() * 0.35;
+    }, 90);
+
+    const cleanup = () => {
+      clearInterval(pulse);
+      state.outRms = 0;
+      state.currentAudioEl = null;
+      resolve();
+    };
+
+    audio.onended = cleanup;
+    audio.onerror = cleanup;
+    audio.play().catch(cleanup);
+  });
+}
+
+function ensurePlayContext() {
+  if (!state.playCtx) {
+    state.playCtx = new AudioContext({ sampleRate: 24000 });
+    state.nextPlayTime = state.playCtx.currentTime;
+  }
+  if (state.playCtx.state === 'suspended') {
+    state.playCtx.resume().catch(() => {});
+  }
+}
+
+function playLivePcm24k(base64Data) {
+  if (state.mutedOutput) return;
+  ensurePlayContext();
+
+  const bytes = base64ToUint8Array(base64Data);
+  const sampleCount = Math.floor(bytes.byteLength / 2);
+  if (sampleCount === 0) return;
+  const int16 = new Int16Array(bytes.buffer, 0, sampleCount);
+  const float32 = new Float32Array(int16.length);
+  let sumSq = 0;
+  for (let i = 0; i < int16.length; i++) {
+    const f = int16[i] / 32768;
+    float32[i] = f;
+    sumSq += f * f;
+  }
+  state.outRms = Math.sqrt(sumSq / Math.max(1, float32.length)) * 1.8;
+
+  const audioBuffer = state.playCtx.createBuffer(1, float32.length, 24000);
+  audioBuffer.copyToChannel(float32, 0);
+
+  const source = state.playCtx.createBufferSource();
+  source.buffer = audioBuffer;
+  source.connect(state.playCtx.destination);
+
+  const startAt = Math.max(state.playCtx.currentTime, state.nextPlayTime);
+  source.start(startAt);
+  state.nextPlayTime = startAt + audioBuffer.duration;
+  state.activeSources.push(source);
+
+  source.onended = () => {
+    state.activeSources = state.activeSources.filter((s) => s !== source);
+    if (state.activeSources.length === 0) {
+      state.outRms = 0;
+      if (state.sessionActive) {
+        setMode('listening', 'À l’écoute — parle naturellement');
+      }
+    }
+  };
+}
+
+// ---------------- Microphone Capture (AudioWorklet) ----------------
+
+function playHudBeep(high = true) {
+  if (state.mutedOutput) return;
+  try {
+    ensurePlayContext();
+    const ctx = state.playCtx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(high ? 660 : 440, now);
+    osc.frequency.exponentialRampToValueAtTime(high ? 990 : 330, now + 0.11);
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  } catch {
+    // ignore
+  }
+}
+
+async function startMicCapture(onChunk) {
+  const audioConstraints = {
+    channelCount: 1,
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+  if (state.selectedMicId) {
+    audioConstraints.deviceId = { exact: state.selectedMicId };
+  }
+
+  state.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+  await refreshMicrophones();
+
+  state.captureCtx = new AudioContext();
+  if (state.captureCtx.state === 'suspended') {
+    await state.captureCtx.resume();
+  }
+  await state.captureCtx.audioWorklet.addModule('/pcm-worklet.js');
+
+  const source = state.captureCtx.createMediaStreamSource(state.micStream);
+  const worklet = new AudioWorkletNode(state.captureCtx, 'atlas-pcm-processor');
+
+  // Keep worklet graph alive without outputting mic feedback to speakers
+  const silentGain = state.captureCtx.createGain();
+  silentGain.gain.value = 0;
+
+  source.connect(worklet);
+  worklet.connect(silentGain);
+  silentGain.connect(state.captureCtx.destination);
+
+  state.micStartedAt = Date.now();
+  state.micPeakRms = 0;
+  state.micWarned = false;
+
+  worklet.port.onmessage = (ev) => {
+    const { pcm16, rms } = ev.data;
+    state.micRms = rms;
+    if (rms > state.micPeakRms) state.micPeakRms = rms;
+    if (!state.micWarned && Date.now() - state.micStartedAt > 4000 && state.micPeakRms < 0.0008) {
+      state.micWarned = true;
+      appendMessage(
+        'system',
+        '⚠ Aucun signal capté sur le microphone actuel. Vérifie que ton micro n’est pas muet dans Windows ou choisis le bon micro dans Paramètres.'
+      );
+    }
+    onChunk(new Int16Array(pcm16), rms);
+  };
+
+  state.workletNode = worklet;
+}
+
+function stopMicCapture() {
+  if (state.workletNode) {
+    state.workletNode.disconnect();
+    state.workletNode = null;
+  }
+  if (state.micStream) {
+    state.micStream.getTracks().forEach((t) => t.stop());
+    state.micStream = null;
+  }
+  if (state.captureCtx) {
+    state.captureCtx.close().catch(() => {});
+    state.captureCtx = null;
+  }
+  state.micRms = 0;
+}
+
+function speechRecognitionConstructor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition;
+}
+
+function updateHandsFreeButton() {
+  if (!els.btnHandsFree) return;
+  const label = els.btnHandsFree.querySelector('.hands-free-label');
+  if (label) label.textContent = state.handsFreeEnabled ? 'MIC ON' : 'MIC OFF';
+  els.btnHandsFree.setAttribute('aria-pressed', String(state.handsFreeEnabled));
+  els.btnHandsFree.setAttribute(
+    'aria-label',
+    state.handsFreeEnabled ? 'Désactiver la veille mains libres' : 'Activer la veille mains libres'
+  );
+  els.btnHandsFree.title = state.handsFreeEnabled
+    ? 'Micro en veille; seuls les mots d’activation réveillent Atlas.'
+    : state.handsFreePermissionDenied
+      ? 'Le navigateur bloque le microphone. Autorisez-le dans les paramètres du site, puis rechargez Atlas.'
+      : 'Activer la veille mains libres — une autorisation du microphone sera demandée';
+  els.btnHandsFree.classList.toggle('active', state.handsFreeEnabled);
+  if (els.standbyStatus) {
+    els.standbyStatus.textContent = state.handsFreeEnabled
+      ? 'ATLAS · VEILLE MAINS LIBRES'
+      : 'ATLAS · EN VEILLE';
+  }
+}
+
+function setHandsFreeDetail(detail) {
+  if (!state.sessionActive && !state.wakeStarting) setMode('idle', detail);
+}
+
+function releaseWakeCapture() {
+  if (!state.sessionActive) state.micRms = 0;
+}
+
+function stopWakeRecognition() {
+  const rec = state.wakeRecognition;
+  state.wakeRecognition = null;
+  if (!rec) return;
+  rec.onresult = null;
+  rec.onerror = null;
+  rec.onend = null;
+  try {
+    rec.stop();
+  } catch {
+    // Recognition may already have stopped.
+  }
+}
+
+async function enterStandbyMode() {
+  if (state.sleeping) return;
+  state.sleeping = true;
+  const acknowledgement = state.handsFreeEnabled
+    ? 'Je me mets en veille.'
+    : 'Je me mets en veille. Le réveil mains libres est désactivé.';
+  appendMessage('atlas', acknowledgement);
+  pushHistory('assistant', acknowledgement);
+  stopVoiceSession({ resumeHandsFree: false });
+
+  if (!state.mutedOutput) {
+    try {
+      await speakBrowser(acknowledgement);
+    } catch (error) {
+      appendMessage('system', `Confirmation vocale indisponible : ${error.message}`);
+    }
+  }
+
+  await new Promise((resolve) => window.setTimeout(resolve, 600));
+  setMode('idle', state.handsFreeEnabled
+    ? 'En veille — seuls les mots d’activation clairement reconnus me réveillent.'
+    : 'En veille — réactivation par l’holoforme.');
+  if (state.handsFreeEnabled) await startWakeCapture();
+  collapseDashboardImmediately();
+}
+
+async function handleStandbyRequest(text, { recordUser = true } = {}) {
+  if (!isStandbyPhrase(text)) return false;
+  if (recordUser) {
+    appendMessage('user', text);
+    pushHistory('user', text);
+  }
+  await enterStandbyMode();
+  return true;
+}
+
+function triggerHandsFreeWake() {
+  if (!state.handsFreeEnabled || state.sessionActive || state.wakeTriggerPending || state.wakeStarting) return;
+  state.wakeTriggerPending = true;
+  if (state.wakeRecognition) {
+    try {
+      state.wakeRecognition.stop();
+    } catch {
+      finishHandsFreeWake();
+    }
+    setTimeout(() => {
+      if (state.wakeTriggerPending) finishHandsFreeWake();
+    }, 900);
+  } else {
+    finishHandsFreeWake();
+  }
+}
+
+async function finishHandsFreeWake() {
+  if (!state.wakeTriggerPending || state.wakeStarting) return;
+  state.wakeTriggerPending = false;
+  state.sleeping = false;
+  state.wakeStarting = true;
+  state.wakeStartedAt = Date.now();
+  stopWakeRecognition();
+  releaseWakeCapture();
+  setMode('thinking', 'Réveil détecté — connexion...');
+  playHudBeep(true);
+  const engine = state.config?.resolvedEngine || 'browser';
+
+  try {
+    await startVoiceSession();
+  } catch (error) {
+    appendMessage('system', `Impossible de démarrer la session vocale : ${error.message}`);
+    stopVoiceSession();
+    return;
+  }
+
+  if (state.sessionActive) {
+    state.wakeStarting = false;
+    return;
+  }
+  if (engine !== 'gemini-live') {
+    state.wakeStarting = false;
+    setHandsFreeDetail('Réveil détecté. Réessayez ou activez Atlas avec le bouton du micro.');
+    setTimeout(() => startWakeCapture(), 500);
+    return;
+  }
+  setTimeout(() => {
+    if (state.wakeStarting && !state.sessionActive && Date.now() - state.wakeStartedAt >= 12000) {
+      state.wakeStarting = false;
+      setHandsFreeDetail('La connexion vocale a échoué. La veille mains libres reprend.');
+      startWakeCapture();
+    }
+  }, 12500);
+}
+
+function startWakeRecognition() {
+  const SpeechRecognition = speechRecognitionConstructor();
+  if (!SpeechRecognition || !state.handsFreeEnabled || state.sessionActive || state.wakeRecognition) return false;
+
+  const rec = new SpeechRecognition();
+  rec.lang = 'fr-FR';
+  rec.continuous = true;
+  rec.interimResults = false;
+  state.wakeRecognition = rec;
+
+  rec.onresult = (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      const result = event.results[i];
+      if (result.isFinal && result[0]?.transcript
+        && isWakePhrase(result[0].transcript)) {
+        state.wakeRetryDelay = 350;
+        triggerHandsFreeWake();
+        return;
+      }
+    }
+  };
+
+  rec.onerror = (event) => {
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'network') {
+      if (event.error !== 'network') {
+        disableHandsFree('Reconnaissance vocale refusée; aucun mot d’activation ne peut être détecté.');
+      } else {
+        state.wakeRetryDelay = Math.min(Math.max(state.wakeRetryDelay * 2, 1000), 10000);
+        setHandsFreeDetail('Reconnaissance vocale momentanément indisponible; Atlas réessaiera automatiquement.');
+      }
+    }
+  };
+
+  rec.onend = () => {
+    if (state.wakeRecognition === rec) state.wakeRecognition = null;
+    if (state.wakeTriggerPending) {
+      finishHandsFreeWake();
+      return;
+    }
+    if (state.handsFreeEnabled && !state.sessionActive && !state.wakeStarting && state.wakeSpeechAvailable) {
+      const delay = state.wakeRetryDelay;
+      state.wakeRetryDelay = 350;
+      setTimeout(() => startWakeRecognition(), delay);
+    }
+  };
+
+  try {
+    rec.start();
+    return true;
+  } catch (error) {
+    state.wakeRecognition = null;
+    state.wakeSpeechAvailable = false;
+    setHandsFreeDetail(`Détection des mots d’activation indisponible : ${error.message}`);
+    return false;
+  }
+}
+
+function startWakeCapture() {
+  if (!state.handsFreeEnabled || state.sessionActive || state.mediaRecorder?.state === 'recording'
+    || state.wakeRecognition || state.wakeCaptureStarting) return;
+  if (!speechRecognitionConstructor()) {
+    disableHandsFree('Ce navigateur ne prend pas en charge la détection vocale des mots d’activation.');
+    return;
+  }
+
+  state.wakeCaptureStarting = true;
+  try {
+    state.wakeSpeechAvailable = true;
+    if (!startWakeRecognition()) {
+      if (state.handsFreeEnabled) disableHandsFree('La détection des mots d’activation n’a pas pu démarrer.');
+      return;
+    }
+    setHandsFreeDetail('Veille active — seuls les mots d’activation réactivent Atlas.');
+  } catch (error) {
+    disableHandsFree(`Accès au microphone impossible : ${error.message}`);
+  } finally {
+    state.wakeCaptureStarting = false;
+  }
+}
+
+async function enableHandsFree() {
+  state.handsFreeEnabled = true;
+  state.handsFreeExplicitlyDisabled = false;
+  state.handsFreePermissionDenied = false;
+  localStorage.removeItem('atlas_hands_free_disabled');
+  localStorage.setItem('atlas_hands_free', '1');
+  updateHandsFreeButton();
+  if (state.sessionActive) return;
+  await startWakeCapture();
+}
+
+function disableHandsFree(message = '', rememberChoice = false) {
+  state.handsFreeEnabled = false;
+  state.wakeTriggerPending = false;
+  state.wakeStarting = false;
+  localStorage.removeItem('atlas_hands_free');
+  if (rememberChoice) {
+    state.handsFreeExplicitlyDisabled = true;
+    localStorage.setItem('atlas_hands_free_disabled', '1');
+  }
+  stopWakeRecognition();
+  releaseWakeCapture();
+  if (state.sessionActive) stopVoiceSession();
+  updateHandsFreeButton();
+  if (message) appendMessage('system', message);
+  setMode('idle', message || 'Micro en veille désactivé.');
+}
+
+async function restoreHandsFreePreference() {
+  if (state.handsFreeExplicitlyDisabled) return;
+  const previouslyEnabled = localStorage.getItem('atlas_hands_free') === '1';
+  let permission = null;
+  if (navigator.permissions?.query) {
+    try {
+      permission = await navigator.permissions.query({ name: 'microphone' });
+    } catch {
+      permission = null;
+    }
+  }
+  if (permission?.state === 'denied') {
+    state.handsFreePermissionDenied = true;
+    updateHandsFreeButton();
+    setHandsFreeDetail('Accès micro refusé — autorisez-le dans les réglages du navigateur.');
+    return;
+  }
+
+  state.handsFreePermissionDenied = false;
+  if (!previouslyEnabled && permission?.state !== 'granted') return;
+
+  state.handsFreeEnabled = true;
+  state.handsFreeExplicitlyDisabled = false;
+  localStorage.setItem('atlas_hands_free', '1');
+  updateHandsFreeButton();
+  await startWakeCapture();
+}
+
+// ---------------- Engine 1: Gemini Live Real-Time ----------------
+
+async function startGeminiLiveSession() {
+  setMode('thinking', 'Connexion vocale en cours...');
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const liveUrl = new URL(`${proto}//${location.host}/ws/live`);
+  if (state.deviceLocation) {
+    liveUrl.searchParams.set('latitude', String(state.deviceLocation.latitude));
+    liveUrl.searchParams.set('longitude', String(state.deviceLocation.longitude));
+  }
+  const ws = new WebSocket(liveUrl.toString());
+  state.liveWs = ws;
+  let liveSpeechPendingSince = 0;
+
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+
+    if (msg.type === 'ready') {
+      state.sessionActive = true;
+      resetConversationInactivityTimer();
+      state.wakeStarting = false;
+      state.liveInputText = '';
+      state.liveOutputText = '';
+      playHudBeep(true);
+      setMode('listening', 'À l’écoute — Parlez librement');
+      appendMessage('system', 'Atlas est prêt. Je vous écoute.');
+      startMicCapture((pcm16, rms) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'audio', data: arrayBufferToBase64(pcm16.buffer) }));
+        }
+        if (rms > 0.025 && state.mode === 'listening') {
+          liveSpeechPendingSince = Date.now();
+        } else if (
+          liveSpeechPendingSince &&
+          Date.now() - liveSpeechPendingSince > 5000 &&
+          state.mode === 'listening'
+        ) {
+          liveSpeechPendingSince = 0;
+          appendMessage(
+            'system',
+            'La voix est détectée, mais aucune réponse ne revient. Vérifiez votre connexion et réessayez.'
+          );
+        }
+      }).catch((err) => {
+        appendMessage('system', `Impossible d’accéder au micro : ${err.message}`);
+        stopVoiceSession();
+      });
+    } else if (msg.type === 'input_transcript') {
+      liveSpeechPendingSince = 0;
+      resetConversationInactivityTimer();
+      state.liveInputText += msg.text;
+      if (isStandbyPhrase(state.liveInputText)) {
+        const command = state.liveInputText;
+        state.liveInputText = '';
+        void handleStandbyRequest(command);
+        return;
+      }
+      appendMessage('user', state.liveInputText);
+    } else if (msg.type === 'output_transcript') {
+      state.liveOutputText += msg.text;
+      appendMessage('atlas', state.liveOutputText);
+    } else if (msg.type === 'audio') {
+      liveSpeechPendingSince = 0;
+      setMode('speaking', 'Atlas répond...');
+      playLivePcm24k(msg.data);
+    } else if (msg.type === 'interrupted') {
+      stopAllPlayback();
+      state.liveOutputText = '';
+      setMode('listening', 'Interrompu — Je t’écoute');
+    } else if (msg.type === 'turn_complete') {
+      if (state.liveInputText) pushHistory('user', state.liveInputText);
+      if (state.liveOutputText) pushHistory('assistant', state.liveOutputText);
+      state.liveInputText = '';
+      state.liveOutputText = '';
+    } else if (msg.type === 'tool_call') {
+      appendMessage('tool', `Exécution : ${msg.name}(${JSON.stringify(msg.args)})`);
+    } else if (msg.type === 'error' || (msg.type === 'closed' && msg.reason)) {
+      appendMessage('system', msg.message || msg.reason);
+      stopVoiceSession();
+    }
+  };
+
+  ws.onerror = () => {
+    appendMessage('system', 'La connexion vocale a échoué. Réessayez dans un instant.');
+    stopVoiceSession();
+  };
+
+  ws.onclose = () => {
+    if (state.sessionActive && state.config?.resolvedEngine === 'gemini-live') {
+      stopVoiceSession();
+    }
+  };
+}
+
+// ---------------- Engine 2: Pipeline VAD (Groq/Gemini + Edge TTS) ----------------
+
+async function startPipelineVadSession() {
+  state.sessionActive = true;
+  resetConversationInactivityTimer();
+  state.vadRecording = false;
+  state.vadBuffers = [];
+  state.preRollBuffers = [];
+  setMode('listening', 'Écoute active — Parle quand tu es prêt');
+
+  const SPEECH_THRESHOLD = 0.018;
+  const SILENCE_MS = 1050;
+  const MIN_SPEECH_MS = 350;
+
+  try {
+    playHudBeep(true);
+    await startMicCapture((pcm16, rms) => {
+      if (!state.sessionActive) return;
+      // Pause VAD recording while Atlas is thinking or speaking
+      if (state.mode === 'thinking' || state.mode === 'speaking') return;
+
+      const now = Date.now();
+      if (!state.vadRecording) {
+        state.preRollBuffers.push(pcm16);
+        if (state.preRollBuffers.length > 5) state.preRollBuffers.shift();
+
+        if (rms > SPEECH_THRESHOLD) {
+          state.vadRecording = true;
+          state.vadStartMs = now;
+          state.vadLastSpeechMs = now;
+          state.vadBuffers = [...state.preRollBuffers];
+          els.statusDetail.textContent = 'Voix détectée — Enregistrement...';
+        }
+      } else {
+        state.vadBuffers.push(pcm16);
+        if (rms > SPEECH_THRESHOLD) {
+          state.vadLastSpeechMs = now;
+        } else if (now - state.vadLastSpeechMs >= SILENCE_MS) {
+          const duration = now - state.vadStartMs;
+          const recorded = state.vadBuffers;
+          state.vadRecording = false;
+          state.vadBuffers = [];
+          state.preRollBuffers = [];
+
+          if (duration >= MIN_SPEECH_MS) {
+            handleRecordedUtterance(recorded);
+          } else {
+            els.statusDetail.textContent = 'Écoute active — Parle quand tu es prêt';
+          }
+        }
+      }
+    });
+  } catch (err) {
+    appendMessage('system', `Impossible d’accéder au microphone : ${err.message}`);
+    stopVoiceSession();
+  }
+}
+
+async function handleRecordedUtterance(int16Chunks) {
+  setMode('thinking', 'Transcription et analyse stratégique...');
+  try {
+    const wavBuffer = encodeWavFromInt16Chunks(int16Chunks, 16000);
+    const audioBase64 = arrayBufferToBase64(wavBuffer);
+
+    const res = await fetch('/api/pipeline/voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        audioBase64,
+        mimeType: 'audio/wav',
+        history: state.history,
+        withTts: !state.mutedOutput,
+        location: state.deviceLocation,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erreur serveur');
+
+    if (!data.transcript) {
+      setMode('listening', 'Bruit non reconnu ignoré — je reste à l’écoute.');
+      return;
+    }
+
+    resetConversationInactivityTimer();
+    if (data.understood === false) {
+      const fallbackMsg = data.reply || "Je vous ai entendu, mais je n'ai pas compris. Pouvez-vous répéter ?";
+      appendMessage('atlas', fallbackMsg);
+      if (!state.mutedOutput) {
+        if (data.ttsAudioBase64) {
+          await playBase64Audio(data.ttsAudioBase64, data.ttsMimeType || 'audio/mpeg');
+        } else {
+          await speakBrowser(fallbackMsg);
+        }
+      }
+      if (state.sessionActive && CONTINUOUS_LISTENING) {
+        setMode('listening', 'Je n’ai pas compris — Répète quand tu veux');
+      } else {
+        stopVoiceSession();
+      }
+      return;
+    }
+
+    if (data.sleepRequested) {
+      appendMessage('user', data.transcript);
+      pushHistory('user', data.transcript);
+      await enterStandbyMode();
+      return;
+    }
+    if (await handleStandbyRequest(data.transcript)) return;
+    appendMessage('user', data.transcript);
+    pushHistory('user', data.transcript);
+
+    if (data.toolsUsed?.length) {
+      for (const t of data.toolsUsed) {
+        appendMessage('tool', `Outil ${t.name} → ${JSON.stringify(t.result)}`);
+      }
+    }
+
+    if (data.reply) {
+      appendMessage('atlas', data.reply);
+      pushHistory('assistant', data.reply);
+      if (data.ttsAudioBase64) {
+        await playBase64Audio(data.ttsAudioBase64, data.ttsMimeType || 'audio/mpeg');
+      } else {
+        await speakBrowser(data.reply);
+      }
+    }
+
+  } catch {
+    appendMessage('system', 'Le traitement vocal a échoué. Vérifiez votre connexion ou les réglages avancés, puis réessayez.');
+  }
+
+  if (state.sessionActive && CONTINUOUS_LISTENING) {
+    setMode('listening', 'Écoute active — À toi');
+  } else {
+    stopVoiceSession();
+  }
+}
+
+// ---------------- Engine 3: Browser SpeechRecognition (0 clé requise) ----------------
+
+function startBrowserSpeechSession() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    appendMessage(
+      'system',
+      'La reconnaissance vocale n’est pas disponible dans ce navigateur. Essayez un navigateur compatible.'
+    );
+    return;
+  }
+
+  state.sessionActive = true;
+  resetConversationInactivityTimer();
+  const rec = new SpeechRecognition();
+  rec.lang = 'fr-FR';
+  rec.interimResults = false;
+  rec.continuous = false;
+  state.speechRec = rec;
+
+  setMode('listening', 'Écoute navigateur active — Parle maintenant');
+
+  rec.onresult = async (ev) => {
+    const transcript = ev.results[0]?.[0]?.transcript?.trim();
+    if (!transcript) return;
+    resetConversationInactivityTimer();
+    await sendTextTurn(transcript, { fromVoice: true });
+    if (state.sessionActive && CONTINUOUS_LISTENING) {
+      setTimeout(() => {
+        if (state.sessionActive) startBrowserSpeechSession();
+      }, 250);
+    } else {
+      stopVoiceSession();
+    }
+  };
+
+  rec.onnomatch = async () => {
+    const msg = "Je vous ai entendu, mais je n'ai pas compris. Pouvez-vous répéter ?";
+    appendMessage('atlas', msg);
+    await speakBrowser(msg);
+  };
+
+  rec.onerror = (ev) => {
+    if (ev.error === 'no-speech' && state.sessionActive && CONTINUOUS_LISTENING) {
+      setTimeout(() => {
+        if (state.sessionActive) startBrowserSpeechSession();
+      }, 250);
+      return;
+    }
+    if (ev.error !== 'aborted') {
+      appendMessage('system', `Reconnaissance vocale : ${ev.error}`);
+    }
+    stopVoiceSession();
+  };
+
+  rec.start();
+}
+
+// ---------------- Session Orchestration ----------------
+
+async function startVoiceSession() {
+  if (state.sessionActive) {
+    stopVoiceSession();
+    return;
+  }
+
+  const wasVoiceWake = state.wakeStarting;
+  const isReturning = state.sleeping || wasVoiceWake;
+  state.sleeping = false;
+  openDashboard();
+  if (!state.handsFreeEnabled && !state.handsFreeExplicitlyDisabled) {
+    let permissionStream;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Ce navigateur ne permet pas l’accès au microphone.');
+      }
+      const audio = state.selectedMicId ? { deviceId: { exact: state.selectedMicId } } : true;
+      permissionStream = await navigator.mediaDevices.getUserMedia({ audio });
+    } catch (error) {
+      state.handsFreePermissionDenied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(error.name);
+      updateHandsFreeButton();
+      appendMessage('system', `Autorisez le microphone pour activer la conversation mains libres : ${error.message}`);
+      setMode('idle', 'Autorisation du microphone requise.');
+      return;
+    } finally {
+      permissionStream?.getTracks().forEach((track) => track.stop());
+    }
+
+    state.handsFreeEnabled = true;
+    localStorage.setItem('atlas_hands_free', '1');
+    updateHandsFreeButton();
+  }
+
+  if (state.handsFreeEnabled && !state.wakeStarting) {
+    stopWakeRecognition();
+    releaseWakeCapture();
+  }
+
+  const trustedNow = getHudClockDate();
+  const hour = trustedNow
+    ? Number(new Intl.DateTimeFormat('fr-FR', {
+      hour: '2-digit',
+      hourCycle: 'h23',
+      timeZone: DEFAULT_TIME_ZONE,
+    }).format(trustedNow))
+    : null;
+  const salutation = isReturning ? 'Bon retour' : hour === null ? 'Bonjour' : hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour';
+  const userName = state.config?.userName?.trim();
+  const greeting = `${salutation}${userName ? `, ${userName}` : ''}. Je suis là et je vous écoute.`;
+  if (wasVoiceWake) {
+    appendMessage('atlas', greeting);
+    pushHistory('assistant', greeting);
+    await speakBrowser(greeting);
+  }
+
+  ensurePlayContext();
+  stopAllPlayback();
+  const cfg = state.config;
+  const engine = cfg?.resolvedEngine || 'browser';
+
+  if (engine === 'gemini-live') {
+    await startGeminiLiveSession();
+  } else if (engine === 'pipeline' && (cfg.hasGroqKey || cfg.hasGeminiKey || cfg.hasOpenAiKey)) {
+    await startPipelineVadSession();
+  } else {
+    // Use browser speech whenever server-side transcription is not configured.
+    startBrowserSpeechSession();
+  }
+}
+
+function stopVoiceSession({ resumeHandsFree = true } = {}) {
+  state.sessionActive = false;
+  clearTimeout(conversationInactivityTimer);
+  conversationInactivityTimer = 0;
+  state.wakeStarting = false;
+  state.vadRecording = false;
+  state.vadBuffers = [];
+  if (state.liveWs) {
+    try {
+      if (state.liveWs.readyState === WebSocket.OPEN) {
+        state.liveWs.send(JSON.stringify({ type: 'audio_end' }));
+      }
+      state.liveWs.close();
+    } catch {
+      // ignore
+    }
+    state.liveWs = null;
+  }
+  if (state.speechRec) {
+    try {
+      state.speechRec.abort();
+    } catch {
+      // ignore
+    }
+    state.speechRec = null;
+  }
+  stopMicCapture();
+  stopAllPlayback();
+  setMode(
+    'idle',
+    state.handsFreeEnabled
+      ? 'Micro en veille — seuls les mots d’activation réactivent Atlas.'
+      : 'Cliquez sur l’holoforme, puis parlez à Atlas.'
+  );
+  if (resumeHandsFree && state.handsFreeEnabled && !state.sleeping) {
+    setTimeout(() => {
+      if (state.handsFreeEnabled && !state.sessionActive) startWakeCapture();
+    }, 350);
+  }
+}
+
+async function sendTextTurn(text, { fromVoice = false } = {}) {
+  const clean = text.trim();
+  if (!clean) return;
+  if (fromVoice) resetConversationInactivityTimer();
+  if (await handleStandbyRequest(clean)) return;
+
+  // If Gemini Live socket is already open, inject text right into the live conversation
+  if (state.liveWs && state.liveWs.readyState === WebSocket.OPEN) {
+    appendMessage('user', clean);
+    pushHistory('user', clean);
+    state.liveWs.send(JSON.stringify({ type: 'text', text: clean }));
+    return;
+  }
+
+  appendMessage('user', clean);
+  pushHistory('user', clean);
+  setMode('thinking', 'Analyse en cours...');
+
+  try {
+    const res = await fetch('/api/pipeline/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: clean,
+        history: state.history.slice(0, -1),
+        withTts: !state.mutedOutput,
+        location: state.deviceLocation,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error('Le traitement a échoué. Vérifiez les réglages avancés ou réessayez.');
+    if (data.sleepRequested) {
+      await enterStandbyMode();
+      return;
+    }
+
+    if (data.toolsUsed?.length) {
+      for (const t of data.toolsUsed) {
+        appendMessage('tool', `Outil ${t.name} → ${JSON.stringify(t.result)}`);
+      }
+    }
+
+    if (data.reply) {
+      appendMessage('atlas', data.reply);
+      pushHistory('assistant', data.reply);
+      if (!state.mutedOutput) {
+        if (data.ttsAudioBase64) {
+          await playBase64Audio(data.ttsAudioBase64, data.ttsMimeType || 'audio/mpeg');
+        } else {
+          await speakBrowser(data.reply);
+        }
+      }
+    }
+
+  } catch (err) {
+    appendMessage('system', err.message);
+  }
+
+  if (!fromVoice) {
+    setMode(state.sessionActive ? 'listening' : 'idle', state.sessionActive ? 'À l’écoute' : 'Prêt');
+  }
+}
+
+function renderCodeMessage(role, text, filesChanged = []) {
+  if (!els.codeMessages) return;
+  if (els.codeMessages.querySelector('.code-empty')) els.codeMessages.replaceChildren();
+
+  const message = document.createElement('article');
+  message.className = `code-message ${role}`;
+  const label = document.createElement('div');
+  label.className = 'code-message-label';
+  label.textContent = role === 'user' ? 'Vous' : role === 'assistant' ? 'Atlas · local' : 'Système';
+  const content = document.createElement('div');
+  content.className = 'code-message-content';
+  content.textContent = text;
+  message.append(label, content);
+
+  if (filesChanged.length) {
+    const files = document.createElement('div');
+    files.className = 'code-message-files';
+    files.textContent = `Fichiers modifiés : ${filesChanged.join(', ')}`;
+    message.appendChild(files);
+  }
+  els.codeMessages.appendChild(message);
+  els.codeMessages.scrollTop = els.codeMessages.scrollHeight;
+}
+
+async function refreshCodeContext() {
+  els.codeStatus.textContent = 'Vérification du modèle local…';
+  els.codeScriptStatus.textContent = 'Chargement…';
+  try {
+    const [statusResponse, scriptsResponse] = await Promise.all([
+      fetch('/api/code/status'),
+      fetch('/api/code/scripts'),
+    ]);
+    const status = await statusResponse.json();
+    const scripts = await scriptsResponse.json();
+    if (!statusResponse.ok) throw new Error(status.error || 'Statut du modèle indisponible.');
+    if (!scriptsResponse.ok) throw new Error(scripts.error || 'Scripts du projet indisponibles.');
+
+    els.codeWorkspaceLabel.textContent = `Projet autorisé : ${status.workspace.name} · ${status.workspace.root}`;
+    els.codeStatus.textContent = status.available
+      ? `${status.model} est prêt. L’analyse reste sur cette machine.`
+      : `Modèle local ${status.model} indisponible. Télécharge-le avec « ollama pull ${status.model} » puis rouvre l’atelier.`;
+
+    els.codeScripts.replaceChildren();
+    if (!scripts.scripts.length) {
+      els.codeScriptStatus.textContent = 'Aucun script trouvé';
+      return;
+    }
+    els.codeScriptStatus.textContent = `${scripts.scripts.length} script(s) · confirmation requise`;
+    for (const script of scripts.scripts) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'code-script-button';
+      button.textContent = `npm run ${script.name}`;
+      button.title = script.command;
+      button.addEventListener('click', () => runProjectScriptWithApproval(button, script));
+      els.codeScripts.appendChild(button);
+    }
+  } catch (error) {
+    els.codeStatus.textContent = error.message;
+    els.codeScriptStatus.textContent = 'Scripts indisponibles';
+  }
+}
+
+async function submitCodeRequest(event) {
+  event.preventDefault();
+  const prompt = els.codePrompt.value.trim();
+  if (!prompt) return;
+
+  const history = codeHistory.slice(-8);
+  codeHistory.push({ role: 'user', content: prompt });
+  renderCodeMessage('user', prompt);
+  els.codePrompt.value = '';
+  els.btnCodeSubmit.disabled = true;
+  els.codeStatus.textContent = 'Analyse locale en cours…';
+
+  try {
+    const response = await fetch('/api/code/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, history }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'L’assistant de code local a échoué.');
+    renderCodeMessage('assistant', data.reply, data.filesChanged || []);
+    codeHistory.push({ role: 'assistant', content: data.reply });
+    els.codeStatus.textContent = data.localOnly
+      ? 'Réponse produite localement par Ollama.'
+      : 'Réponse reçue.';
+  } catch (error) {
+    renderCodeMessage('system', error.message);
+    els.codeStatus.textContent = error.message;
+  } finally {
+    els.btnCodeSubmit.disabled = false;
+    els.codePrompt.focus();
+  }
+}
+
+async function runProjectScriptWithApproval(button, script) {
+  button.disabled = true;
+  try {
+    const prepareResponse = await fetch('/api/code/scripts/prepare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: script.name }),
+    });
+    const prepared = await prepareResponse.json();
+    if (!prepareResponse.ok) throw new Error(prepared.error || 'Impossible de préparer le script.');
+
+    const approved = window.confirm(
+      `Autoriser cette commande pour le projet local ?\n\n${prepared.command}\n${prepared.script}\n\nUn script de projet peut modifier des fichiers ou accéder au réseau. Il ne sera lancé que si tu confirmes.`
+    );
+    if (!approved) return;
+
+    els.codeScriptStatus.textContent = `Exécution de ${prepared.command}…`;
+    const runResponse = await fetch('/api/code/scripts/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approvalId: prepared.approvalId }),
+    });
+    const result = await runResponse.json();
+    if (!runResponse.ok) throw new Error(result.error || 'La commande n’a pas pu démarrer.');
+    const outcome = result.timedOut
+      ? 'Arrêtée après deux minutes.'
+      : `Terminée avec le code de sortie ${result.exitCode}.`;
+    const output = result.output || '(aucune sortie)';
+    renderCodeMessage('system', `${result.command} — ${outcome}\n\n${output}${result.truncated ? '\n[Sortie tronquée]' : ''}`);
+    codeHistory.push({
+      role: 'user',
+      content: `Résultat local de ${result.command} (${outcome}):\n${output.slice(-5000)}`,
+    });
+    els.codeScriptStatus.textContent = outcome;
+  } catch (error) {
+    renderCodeMessage('system', error.message);
+    els.codeScriptStatus.textContent = 'Échec de la commande';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function clearMediaPreview() {
+  if (mediaObjectUrl) URL.revokeObjectURL(mediaObjectUrl);
+  mediaObjectUrl = null;
+  selectedMediaFile = null;
+  els.mediaPreview.replaceChildren(els.mediaEmpty);
+  els.mediaEmpty.classList.remove('hidden');
+  els.mediaAnalysisControls.classList.add('hidden');
+  els.mediaAnalysisResult.classList.add('hidden');
+  els.mediaAnalysisResult.textContent = '';
+}
+
+function displayYouTubeMedia(embedUrl) {
+  let url;
+  try {
+    url = new URL(embedUrl);
+  } catch {
+    els.mediaStatus.textContent = 'Adresse vidéo invalide.';
+    return;
+  }
+  if (url.origin !== 'https://www.youtube-nocookie.com' || !/^\/embed\/[a-zA-Z0-9_-]{11}$/.test(url.pathname)) {
+    els.mediaStatus.textContent = 'Seules les vidéos YouTube validées peuvent être affichées.';
+    return;
+  }
+  clearMediaPreview();
+  const frame = document.createElement('iframe');
+  frame.className = 'media-frame youtube-frame';
+  frame.title = 'Vidéo YouTube';
+  frame.src = url.href;
+  frame.allow = 'accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share';
+  frame.allowFullscreen = true;
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+  els.mediaPreview.replaceChildren(frame);
+  els.mediaStatus.textContent = 'Vidéo YouTube affichée; le lecteur se connecte au site YouTube.';
+}
+
+function normalizeYouTubeEmbedUrl(input) {
+  const url = new URL(input);
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== 'https:' || !['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be'].includes(host)) {
+    throw new Error('Collez un lien HTTPS provenant de YouTube.');
+  }
+  const segments = url.pathname.split('/').filter(Boolean);
+  const videoId = host.endsWith('youtu.be')
+    ? segments[0]
+    : url.pathname === '/watch'
+      ? url.searchParams.get('v')
+      : ['embed', 'shorts', 'live'].includes(segments[0])
+        ? segments[1]
+        : '';
+  if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+    throw new Error('Le lien ne contient pas d’identifiant de vidéo YouTube reconnu.');
+  }
+  return `https://www.youtube-nocookie.com/embed/${videoId}`;
+}
+
+function showMediaFile(file) {
+  if (!file) return;
+  if (file.size > 500 * 1024 * 1024) {
+    els.mediaStatus.textContent = 'Le fichier dépasse la limite d’affichage de 500 Mo.';
+    return;
+  }
+  const isImage = file.type.startsWith('image/');
+  const isVideo = file.type.startsWith('video/');
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  if (!isImage && !isVideo && !isPdf) {
+    els.mediaStatus.textContent = 'Format non pris en charge. Choisissez une image, un PDF ou une vidéo.';
+    return;
+  }
+  clearMediaPreview();
+  selectedMediaFile = file;
+  mediaObjectUrl = URL.createObjectURL(file);
+  let preview;
+  if (isImage) {
+    preview = document.createElement('img');
+    preview.className = 'media-image';
+    preview.alt = file.name;
+    if (['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && file.size <= 10 * 1024 * 1024) {
+      els.mediaAnalysisControls.classList.remove('hidden');
+    }
+  } else if (isVideo) {
+    preview = document.createElement('video');
+    preview.className = 'media-video';
+    preview.controls = true;
+    preview.playsInline = true;
+    preview.preload = 'metadata';
+  } else {
+    preview = document.createElement('iframe');
+    preview.className = 'media-frame pdf-frame';
+    preview.title = `Aperçu PDF : ${file.name}`;
+  }
+  preview.src = mediaObjectUrl;
+  els.mediaPreview.replaceChildren(preview);
+  els.mediaStatus.textContent = `${file.name} · affiché localement${isImage && file.size > 10 * 1024 * 1024 ? ' · trop volumineux pour l’analyse locale' : ''}.`;
+}
+
+function encodeFileAsBase64(file) {
+  return file.arrayBuffer().then((buffer) => {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    return btoa(binary);
+  });
+}
+
+async function analyzeCurrentImage() {
+  if (!selectedMediaFile) return;
+  if (selectedMediaFile.size > 10 * 1024 * 1024) {
+    els.mediaStatus.textContent = 'L’analyse locale accepte les images de 10 Mo maximum.';
+    return;
+  }
+  els.btnAnalyzeMedia.disabled = true;
+  els.mediaAnalysisResult.classList.remove('hidden');
+  els.mediaAnalysisResult.textContent = 'Analyse sur cet ordinateur…';
+  try {
+    const imageBase64 = await encodeFileAsBase64(selectedMediaFile);
+    const result = await requestToolApi('/api/media/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageBase64,
+        mimeType: selectedMediaFile.type,
+        question: els.mediaQuestion.value.trim(),
+      }),
+    });
+    els.mediaAnalysisResult.textContent = result.answer;
+    els.mediaStatus.textContent = `Analyse locale terminée · ${result.model}.`;
+  } catch (error) {
+    els.mediaAnalysisResult.textContent = '';
+    els.mediaAnalysisResult.classList.add('hidden');
+    els.mediaStatus.textContent = `Analyse indisponible : ${error.message}`;
+  } finally {
+    els.btnAnalyzeMedia.disabled = false;
+  }
+}
+
+function openMediaFromTools() {
+  els.toolsModal.classList.add('hidden');
+  stopToolsWindowTimers();
+  showMediaStage();
+}
+
+function openDocumentsModal() {
+  els.toolsModal.classList.add('hidden');
+  stopToolsWindowTimers();
+  showMediaStage();
+  els.documentsModal.classList.remove('hidden');
+  updateDocumentEditor();
+}
+
+function closeDocumentsModal() {
+  els.documentsModal.classList.add('hidden');
+  scheduleDashboardStandby();
+}
+
+function updateDocumentEditor() {
+  const isWord = els.documentKind.value === 'word';
+  els.wordEditor.classList.toggle('hidden', !isWord);
+  els.excelEditor.classList.toggle('hidden', isWord);
+  els.btnGenerateDocumentDraft.textContent = isWord ? 'Générer le brouillon Word local' : 'Générer le tableau Excel local';
+  els.btnExportDocument.textContent = isWord ? 'Télécharger le Word' : 'Télécharger l’Excel';
+}
+
+async function generateDocumentDraft() {
+  const kind = els.documentKind.value;
+  const prompt = els.documentPrompt.value.trim();
+  if (!prompt) {
+    els.documentsStatus.textContent = 'Décris d’abord ce que doit contenir le document.';
+    return;
+  }
+  els.btnGenerateDocumentDraft.disabled = true;
+  els.documentsStatus.textContent = 'Génération locale en cours…';
+  try {
+    const draft = await requestToolApi('/api/documents/draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, prompt }),
+    });
+    if (kind === 'word') {
+      els.documentContent.value = draft.content;
+    } else {
+      els.documentRows.value = draft.rows.map((row) => row.map((cell) => String(cell).replace(/[\t\r\n]/g, ' ')).join('\t')).join('\n');
+      if (draft.sheetName && els.documentTitle.value === 'Document Atlas') {
+        els.documentTitle.value = draft.sheetName;
+      }
+    }
+    els.documentsStatus.textContent = `Brouillon créé sur cet ordinateur avec ${draft.model}. Relisez-le avant export.`;
+  } catch (error) {
+    els.documentsStatus.textContent = `Brouillon local indisponible : ${error.message}`;
+  } finally {
+    els.btnGenerateDocumentDraft.disabled = false;
+  }
+}
+
+async function exportDocument(event) {
+  event.preventDefault();
+  const kind = els.documentKind.value;
+  const title = els.documentTitle.value.trim();
+  let body;
+  if (kind === 'word') {
+    body = { title, content: els.documentContent.value };
+  } else {
+    const rows = els.documentRows.value
+      .split(/\r?\n/)
+      .filter((line) => line.trim())
+      .map((line) => line.split('\t'));
+    body = { title, sheetName: title, rows };
+  }
+  els.documentsStatus.textContent = 'Création du fichier…';
+  try {
+    const response = await fetch(`/api/documents/${kind}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || `Erreur serveur (${response.status}).`);
+    }
+    const file = await response.blob();
+    const downloadUrl = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `${title.replace(/[<>:"/\\|?*]+/g, '-').trim() || 'atlas'}.${kind === 'word' ? 'docx' : 'xlsx'}`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    els.documentsStatus.textContent = 'Fichier créé localement et téléchargé.';
+  } catch (error) {
+    els.documentsStatus.textContent = `Export impossible : ${error.message}`;
+  }
+}
+
+function formatToolTime(milliseconds, roundUp = false) {
+  const totalSeconds = Math.max(0, (roundUp ? Math.ceil : Math.floor)(milliseconds / 1000));
+  const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+  const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+  const seconds = String(totalSeconds % 60).padStart(2, '0');
+  return `${hours}:${minutes}:${seconds}`;
+}
+
+function formatStopwatchTime(milliseconds) {
+  const centiseconds = Math.floor(Math.max(0, milliseconds) / 10);
+  const hours = String(Math.floor(centiseconds / 360000)).padStart(2, '0');
+  const minutes = String(Math.floor((centiseconds % 360000) / 6000)).padStart(2, '0');
+  const seconds = String(Math.floor((centiseconds % 6000) / 100)).padStart(2, '0');
+  const hundredths = String(centiseconds % 100).padStart(2, '0');
+  return `${hours}:${minutes}:${seconds}.${hundredths}`;
+}
+
+async function requestToolApi(url, options = {}) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `Erreur serveur (${response.status}).`);
+  return data;
+}
+
+function renderActiveTimers(timers) {
+  const activeIds = new Set(timers.map((timer) => timer.id));
+  for (const [id, row] of timerRowElements) {
+    if (!activeIds.has(id)) {
+      row.remove();
+      timerRowElements.delete(id);
+    }
+  }
+
+  if (!timers.length) {
+    els.timerList.textContent = 'Aucun minuteur actif.';
+    els.timerHeroDisplay.textContent = '--:--:--';
+    els.timerHeroCaption.textContent = 'PRÊT';
+    return;
+  }
+  const nextTimer = timers[0];
+  els.timerHeroDisplay.textContent = formatToolTime(nextTimer.remainingMs, true);
+  els.timerHeroCaption.textContent = timers.length > 1
+    ? `${timers.length} MINUTEURS ACTIFS`
+    : 'TEMPS RESTANT';
+  if (els.timerList.textContent === 'Aucun minuteur actif.') els.timerList.textContent = '';
+
+  for (const timer of timers) {
+    let row = timerRowElements.get(timer.id);
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'timer-row';
+      row.dataset.timerId = timer.id;
+      const label = document.createElement('span');
+      label.className = 'timer-row-label';
+      const countdown = document.createElement('span');
+      countdown.className = 'timer-row-time';
+      const cancel = document.createElement('button');
+      cancel.className = 'btn-danger-outline';
+      cancel.type = 'button';
+      cancel.textContent = 'ANNULER';
+      cancel.setAttribute('aria-label', `Annuler le minuteur ${timer.label}`);
+      cancel.addEventListener('click', () => cancelActiveTimer(timer.id));
+      row.append(label, countdown, cancel);
+      timerRowElements.set(timer.id, row);
+    }
+    row.querySelector('.timer-row-label').textContent = timer.label;
+    row.querySelector('.timer-row-time').textContent = formatToolTime(
+      timer.remainingMs,
+      true,
+    );
+    if (row.parentElement !== els.timerList) els.timerList.append(row);
+  }
+}
+
+function renderStopwatchDisplay() {
+  const elapsed = stopwatchSnapshot.elapsedMs
+    + (stopwatchSnapshot.running ? Math.max(0, performance.now() - stopwatchSnapshot.receivedAt) : 0);
+  els.stopwatchDisplay.textContent = formatStopwatchTime(elapsed);
+}
+
+async function refreshToolsState() {
+  try {
+    const [timerData, stopwatch] = await Promise.all([
+      requestToolApi('/api/timers'),
+      requestToolApi('/api/stopwatch'),
+    ]);
+    renderActiveTimers(timerData.timers || []);
+    stopwatchSnapshot = {
+      elapsedMs: stopwatch.elapsedMs,
+      running: stopwatch.running,
+      receivedAt: performance.now(),
+    };
+    renderStopwatchDisplay();
+    els.stopwatchStatus.textContent = stopwatch.running ? 'En marche' : 'En pause';
+  } catch (error) {
+    els.timerStatus.textContent = `Outils indisponibles : ${error.message}`;
+    els.stopwatchStatus.textContent = 'État du chronomètre indisponible.';
+  }
+}
+
+function stopToolsWindowTimers() {
+  clearInterval(toolsRefreshTimer);
+  clearInterval(stopwatchPaintTimer);
+  clearTimeout(toolsAutoCloseTimer);
+  toolsRefreshTimer = 0;
+  stopwatchPaintTimer = 0;
+  toolsAutoCloseTimer = 0;
+}
+
+function resetToolsAutoClose() {
+  clearTimeout(toolsAutoCloseTimer);
+  toolsAutoCloseTimer = 0;
+  if (
+    els.toolsModal.classList.contains('hidden')
+    || state.recordingStarting
+    || state.mediaRecorder?.state === 'recording'
+    || state.closeToolsAfterRecording
+  ) return;
+  toolsAutoCloseTimer = window.setTimeout(closeToolsModal, 5 * 60 * 1000);
+}
+
+function secureRandomIndex(maxExclusive) {
+  const cryptoApi = window.crypto;
+  if (!cryptoApi?.getRandomValues || !Number.isInteger(maxExclusive) || maxExclusive < 1) {
+    throw new Error('Le générateur aléatoire sécurisé est indisponible.');
+  }
+  const range = 0x100000000;
+  const limit = Math.floor(range / maxExclusive) * maxExclusive;
+  const sample = new Uint32Array(1);
+  do {
+    cryptoApi.getRandomValues(sample);
+  } while (sample[0] >= limit);
+  return sample[0] % maxExclusive;
+}
+
+function renderDieFace(value) {
+  const pipsByValue = {
+    1: [4],
+    2: [2, 6],
+    3: [2, 4, 6],
+    4: [0, 2, 6, 8],
+    5: [0, 2, 4, 6, 8],
+    6: [0, 2, 3, 5, 6, 8],
+  };
+  const visiblePips = new Set(pipsByValue[value]);
+  els.dieVisual.replaceChildren(...Array.from({ length: 9 }, (_, index) => {
+    const pip = document.createElement('span');
+    pip.className = 'die-pip';
+    if (visiblePips.has(index)) pip.classList.add('is-visible');
+    return pip;
+  }));
+  els.dieVisual.dataset.value = String(value);
+}
+
+function waitForAnimation(element, fallbackMs = 2600) {
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(fallback);
+      element.removeEventListener('animationend', finish);
+      resolve();
+    };
+    const fallback = window.setTimeout(finish, fallbackMs);
+    element.addEventListener('animationend', finish, { once: true });
+  });
+}
+
+async function rollDie(requestedValue) {
+  if (els.btnRollDie.disabled) return;
+  els.btnRollDie.disabled = true;
+  try {
+    const value = requestedValue === undefined ? secureRandomIndex(6) + 1 : requestedValue;
+    if (!Number.isInteger(value) || value < 1 || value > 6) {
+      throw new Error('Le résultat du dé doit être compris entre 1 et 6.');
+    }
+    els.dieStatus.textContent = 'Le dé roule…';
+    els.dieResult.textContent = '…';
+    els.dieVisual.classList.remove('is-rolling');
+    void els.dieVisual.offsetWidth;
+    els.dieVisual.classList.add('is-rolling');
+    await waitForAnimation(els.dieVisual);
+    els.dieVisual.classList.remove('is-rolling');
+    renderDieFace(value);
+    els.dieResult.textContent = `Résultat : ${value}`;
+    els.dieStatus.textContent = 'Lancer terminé.';
+    resetToolsAutoClose();
+  } catch (error) {
+    els.dieStatus.textContent = `Lancer impossible : ${error.message}`;
+  } finally {
+    els.btnRollDie.disabled = false;
+  }
+}
+
+async function flipCoin(requestedResult) {
+  if (els.btnFlipCoin.disabled) return;
+  els.btnFlipCoin.disabled = true;
+  try {
+    const result = requestedResult === undefined
+      ? (secureRandomIndex(2) === 0 ? 'pile' : 'face')
+      : requestedResult;
+    if (!['pile', 'face'].includes(result)) {
+      throw new Error('Le résultat doit être pile ou face.');
+    }
+    const startAngle = els.coinVisual.dataset.result === 'face' ? 180 : 0;
+    const endAngle = 1800 + (result === 'face' ? 180 : 0);
+    els.coinStatus.textContent = 'La pièce tourne…';
+    els.coinResult.textContent = '…';
+    els.coinVisual.style.setProperty('--coin-start-angle', `${startAngle}deg`);
+    els.coinVisual.style.setProperty('--coin-end-angle', `${endAngle}deg`);
+    els.coinVisual.classList.remove('is-flipping');
+    void els.coinVisual.offsetWidth;
+    els.coinVisual.classList.add('is-flipping');
+    await waitForAnimation(els.coinVisual);
+    els.coinVisual.classList.remove('is-flipping');
+    els.coinVisual.dataset.result = result;
+    els.coinVisual.style.setProperty('--coin-rest-angle', result === 'face' ? '180deg' : '0deg');
+    const label = result === 'pile' ? 'Pile' : 'Face';
+    els.coinResult.textContent = label;
+    els.coinStatus.textContent = 'Lancer terminé.';
+    resetToolsAutoClose();
+  } catch (error) {
+    els.coinStatus.textContent = `Lancer impossible : ${error.message}`;
+  } finally {
+    els.btnFlipCoin.disabled = false;
+  }
+}
+
+function openToolsModal(section = 'all') {
+  if (!els.toolsModal) return;
+  const sections = {
+    all: ['OUTILS ATLAS', 'Minuteur · chronomètre · calculatrice · enregistreur · dé · pile ou face'],
+    timer: ['MINUTEUR', 'Compte à rebours en direct · fermeture manuelle ou automatique'],
+    stopwatch: ['CHRONOMÈTRE', 'Temps écoulé au centième · basé sur une horloge monotone'],
+    calculator: ['CALCULATRICE', 'Calcul sécurisé · résultat affiché dans cette fenêtre'],
+    recorder: ['ENREGISTREUR VOCAL', 'Audio enregistré localement · le microphone démarre après votre clic'],
+    dice: ['DÉ À 6 FACES', 'Lancer animé · résultat aléatoire sécurisé de 1 à 6'],
+    coin: ['PILE OU FACE', 'Lancer animé · résultat aléatoire sécurisé et équiprobable'],
+  };
+  if (!Object.hasOwn(sections, section)) section = 'all';
+  const [title, hint] = sections[section];
+  els.toolsModalTitle.textContent = title;
+  els.toolsModalHint.textContent = hint;
+  els.toolsModal.dataset.toolSection = section;
+  els.toolsModal.querySelector('.tools-grid').classList.toggle('is-focused', section !== 'all');
+  els.toolsModal.classList.toggle('is-focused', section !== 'all');
+  for (const card of els.toolsModal.querySelectorAll('.tool-card[data-tool-section]')) {
+    card.classList.toggle('hidden', section !== 'all' && card.dataset.toolSection !== section);
+  }
+
+  openDashboard();
+  els.toolsModal.classList.remove('hidden');
+  refreshToolsState();
+  if (!toolsRefreshTimer) toolsRefreshTimer = window.setInterval(refreshToolsState, 1000);
+  if (!stopwatchPaintTimer) stopwatchPaintTimer = window.setInterval(renderStopwatchDisplay, 50);
+  resetToolsAutoClose();
+}
+
+function closeToolsModal() {
+  if (state.recordingStarting) {
+    state.closeToolsAfterRecording = true;
+    els.recorderStatus.textContent = 'Fermeture demandée — la fenêtre se fermera après la réponse du microphone.';
+    return;
+  }
+  if (state.mediaRecorder?.state === 'recording') {
+    state.closeToolsAfterRecording = true;
+    els.recorderStatus.textContent = 'Arrêt et sauvegarde locale de l’enregistrement avant fermeture…';
+    stopVoiceRecording();
+    return;
+  }
+  els.toolsModal.classList.add('hidden');
+  stopToolsWindowTimers();
+  scheduleDashboardStandby();
+}
+
+async function startTimerFromForm(event) {
+  event.preventDefault();
+  const minutes = Number(els.timerMinutes.value);
+  const seconds = Number(els.timerSeconds.value);
+  const duration = minutes * 60 + seconds;
+  if (!Number.isInteger(minutes) || !Number.isInteger(seconds)
+    || minutes < 0 || minutes > 1440 || seconds < 0 || seconds > 59
+    || duration <= 0 || duration > 86400) {
+    els.timerStatus.textContent = 'Choisissez une durée entre 1 seconde et 24 heures.';
+    return;
+  }
+
+  try {
+    const timer = await requestToolApi('/api/timers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seconds: duration, label: els.timerLabel.value.trim() }),
+    });
+    els.timerStatus.textContent = `Minuteur « ${timer.label} » démarré.`;
+    els.timerForm.reset();
+    els.timerMinutes.value = '0';
+    els.timerSeconds.value = '30';
+    await refreshToolsState();
+  } catch (error) {
+    els.timerStatus.textContent = `Impossible de démarrer le minuteur : ${error.message}`;
+  }
+}
+
+async function cancelActiveTimer(id) {
+  try {
+    const result = await requestToolApi(`/api/timers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    els.timerStatus.textContent = `Minuteur « ${result.label} » annulé.`;
+    await refreshToolsState();
+  } catch (error) {
+    els.timerStatus.textContent = `Impossible d’annuler le minuteur : ${error.message}`;
+  }
+}
+
+async function controlStopwatch(action) {
+  try {
+    await requestToolApi(`/api/stopwatch/${action}`, { method: 'POST' });
+    await refreshToolsState();
+  } catch (error) {
+    els.stopwatchStatus.textContent = `Action impossible : ${error.message}`;
+  }
+}
+
+async function calculateExpression(event) {
+  event.preventDefault();
+  const expression = els.calculatorExpression.value.trim();
+  if (!expression) return;
+  els.calculatorStatus.textContent = 'Calcul en cours…';
+  try {
+    const result = await requestToolApi('/api/calculator', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expression }),
+    });
+    els.calculatorResult.textContent = `Résultat : ${result.result.toLocaleString('fr-FR', { maximumFractionDigits: 12 })}`;
+    els.calculatorStatus.textContent = '';
+  } catch (error) {
+    els.calculatorStatus.textContent = `Calcul impossible : ${error.message}`;
+  }
+}
+
+function restoreHandsFreeAfterRecording() {
+  const shouldResume = state.recordingResumeWake;
+  state.recordingResumeWake = false;
+  if (shouldResume && state.handsFreeEnabled && !state.sessionActive) {
+    window.setTimeout(() => startWakeCapture(), 250);
+  }
+}
+
+function finishVoiceRecording(recorder) {
+  clearInterval(state.recordingTimer);
+  state.recordingTimer = 0;
+  state.recordingStartedAt = 0;
+  els.toolsModal.classList.remove('recording-active');
+  state.recordingStream?.getTracks().forEach((track) => track.stop());
+  state.recordingStream = null;
+  state.recordingStarting = false;
+  if (state.mediaRecorder === recorder) state.mediaRecorder = null;
+  els.btnStartRecording.disabled = false;
+  els.btnStopRecording.disabled = true;
+
+  if (state.recordingError) {
+    els.recorderStatus.textContent = `Erreur d’enregistrement : ${state.recordingError}`;
+    state.recordingError = '';
+    state.recordingChunks = [];
+    finishToolsAfterRecording();
+    return;
+  }
+  const blob = new Blob(state.recordingChunks, { type: recorder.mimeType || 'audio/webm' });
+  state.recordingChunks = [];
+  if (!blob.size) {
+    els.recorderStatus.textContent = 'Aucun son n’a été capturé.';
+    finishToolsAfterRecording();
+    return;
+  }
+
+  if (state.recordingUrl) URL.revokeObjectURL(state.recordingUrl);
+  state.recordingUrl = URL.createObjectURL(blob);
+  els.recordingPlayback.src = state.recordingUrl;
+  els.recordingPlayback.classList.remove('hidden');
+  els.recordingDownload.href = state.recordingUrl;
+  els.recordingDownload.download = `atlas-enregistrement-${new Date().toISOString().replace(/[:.]/g, '-')}.${blob.type.includes('mp4') ? 'm4a' : 'webm'}`;
+  els.recordingDownload.classList.remove('hidden');
+  els.recorderStatus.textContent = 'Enregistrement terminé. Lecture ou téléchargement disponible.';
+  finishToolsAfterRecording();
+}
+
+function finishToolsAfterRecording() {
+  restoreHandsFreeAfterRecording();
+  if (state.closeToolsAfterRecording) {
+    state.closeToolsAfterRecording = false;
+    closeToolsModal();
+  } else {
+    resetToolsAutoClose();
+  }
+}
+
+async function startVoiceRecording() {
+  if (state.sessionActive) {
+    els.recorderStatus.textContent = 'Terminez la conversation vocale avant de démarrer un enregistrement.';
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    els.recorderStatus.textContent = 'Cet enregistreur nécessite un navigateur compatible avec le microphone et MediaRecorder.';
+    return;
+  }
+  if (state.mediaRecorder?.state === 'recording') return;
+
+  state.closeToolsAfterRecording = false;
+  els.btnStartRecording.disabled = true;
+  state.recordingStarting = true;
+  clearTimeout(toolsAutoCloseTimer);
+  toolsAutoCloseTimer = 0;
+  els.recorderStatus.textContent = 'Demande d’accès au microphone…';
+  state.recordingResumeWake = state.handsFreeEnabled && !state.sessionActive;
+  state.recordingError = '';
+  state.recordingChunks = [];
+  if (state.recordingUrl) {
+    URL.revokeObjectURL(state.recordingUrl);
+    state.recordingUrl = null;
+  }
+  els.recordingPlayback.pause();
+  els.recordingPlayback.removeAttribute('src');
+  els.recordingPlayback.classList.add('hidden');
+  els.recordingDownload.removeAttribute('href');
+  els.recordingDownload.classList.add('hidden');
+  stopWakeRecognition();
+  releaseWakeCapture();
+
+  try {
+    const audio = state.selectedMicId ? { deviceId: { exact: state.selectedMicId } } : true;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    state.recordingStream = stream;
+    const supportedTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+    const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported?.(type));
+    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    state.mediaRecorder = recorder;
+    state.recordingStarting = false;
+    recorder.addEventListener('dataavailable', (event) => {
+      if (event.data.size) state.recordingChunks.push(event.data);
+    });
+    recorder.addEventListener('error', (event) => {
+      state.recordingError = event.error?.message || 'Le navigateur n’a pas pu enregistrer l’audio.';
+      if (recorder.state === 'recording') recorder.stop();
+    });
+    recorder.addEventListener('stop', () => finishVoiceRecording(recorder), { once: true });
+    recorder.start(250);
+    state.recordingStartedAt = performance.now();
+    els.toolsModal.classList.add('recording-active');
+    els.btnStopRecording.disabled = false;
+    els.recorderStatus.textContent = 'Enregistrement en cours — 00:00.';
+    state.recordingTimer = window.setInterval(() => {
+      const elapsedSeconds = Math.floor((performance.now() - state.recordingStartedAt) / 1000);
+      els.recorderStatus.textContent = `Enregistrement en cours — ${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}.`;
+    }, 500);
+    if (state.closeToolsAfterRecording) stopVoiceRecording();
+  } catch (error) {
+    state.recordingStream?.getTracks().forEach((track) => track.stop());
+    state.recordingStream = null;
+    state.mediaRecorder = null;
+    state.recordingStarting = false;
+    state.recordingChunks = [];
+    els.toolsModal.classList.remove('recording-active');
+    els.btnStartRecording.disabled = false;
+    els.btnStopRecording.disabled = true;
+    els.recorderStatus.textContent = `Microphone indisponible : ${error.message}`;
+    finishToolsAfterRecording();
+  }
+}
+
+function stopVoiceRecording() {
+  const recorder = state.mediaRecorder;
+  if (recorder?.state === 'recording') recorder.stop();
+}
+
+// ---------------- Event Listeners ----------------
+
+if (els.globeStage) {
+  els.globeStage.addEventListener('click', startVoiceSession);
+  els.globeStage.addEventListener('keydown', (event) => {
+    if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+      event.preventDefault();
+      startVoiceSession();
+    }
+  });
+}
+
+for (const eventName of ['pointerdown', 'focusin', 'keydown']) {
+  document.addEventListener(eventName, () => {
+    if (state.mode === 'idle' && !state.sessionActive && !state.wakeStarting) {
+      scheduleDashboardStandby();
+    }
+  });
+}
+
+els.btnCode?.addEventListener('click', () => {
+  els.codeModal.classList.remove('hidden');
+  refreshCodeContext();
+  els.codePrompt.focus();
+});
+els.btnRejectMachineAction?.addEventListener('click', () => answerMachineAction(false));
+els.btnApproveMachineAction?.addEventListener('click', () => answerMachineAction(true));
+els.btnCloseCode?.addEventListener('click', () => els.codeModal.classList.add('hidden'));
+els.codeModal?.addEventListener('click', (event) => {
+  if (event.target === els.codeModal) els.codeModal.classList.add('hidden');
+});
+els.btnTools?.addEventListener('click', () => openToolsModal('all'));
+els.btnCloseTools?.addEventListener('click', closeToolsModal);
+els.toolsModal?.addEventListener('click', (event) => {
+  if (event.target === els.toolsModal) closeToolsModal();
+});
+const resetDashboardStandbyOnActivity = () => scheduleDashboardStandby();
+for (const eventName of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
+  document.addEventListener(eventName, resetDashboardStandbyOnActivity, { passive: true });
+}
+for (const eventName of ['pointerdown', 'keydown', 'input', 'change']) {
+  els.toolsModal?.addEventListener(eventName, resetToolsAutoClose);
+}
+els.timerForm?.addEventListener('submit', startTimerFromForm);
+updateTimerNotificationPermission();
+els.timerNotificationButton?.addEventListener('click', async () => {
+  if (!('Notification' in window)) return;
+  try {
+    await Notification.requestPermission();
+    updateTimerNotificationPermission();
+  } catch (error) {
+    els.timerNotificationHint.textContent = `Impossible d’activer les notifications : ${error.message}`;
+  }
+});
+renderDieFace(1);
+els.btnRollDie?.addEventListener('click', () => { void rollDie(); });
+els.btnFlipCoin?.addEventListener('click', () => { void flipCoin(); });
+els.btnStartStopwatch?.addEventListener('click', () => controlStopwatch('start'));
+els.btnPauseStopwatch?.addEventListener('click', () => controlStopwatch('pause'));
+els.btnResetStopwatch?.addEventListener('click', () => controlStopwatch('reset'));
+els.calculatorForm?.addEventListener('submit', calculateExpression);
+els.btnStartRecording?.addEventListener('click', startVoiceRecording);
+els.btnStopRecording?.addEventListener('click', stopVoiceRecording);
+els.btnOpenMedia?.addEventListener('click', openMediaFromTools);
+els.btnOpenDocuments?.addEventListener('click', openDocumentsModal);
+els.btnChooseMedia?.addEventListener('click', () => els.mediaFileInput.click());
+els.mediaFileInput?.addEventListener('change', (event) => {
+  const file = event.target.files?.[0];
+  if (file) showMediaFile(file);
+  event.target.value = '';
+});
+els.youtubeForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  try {
+    displayYouTubeMedia(normalizeYouTubeEmbedUrl(els.youtubeUrl.value.trim()));
+  } catch (error) {
+    els.mediaStatus.textContent = error.message;
+  }
+});
+els.btnAnalyzeMedia?.addEventListener('click', analyzeCurrentImage);
+els.btnMediaDocuments?.addEventListener('click', openDocumentsModal);
+els.btnMediaHoloform?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitAmbience')?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitBattleship')?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitMinesweeper')?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitChess')?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitCheckers')?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitTicTacToe')?.addEventListener('click', showHoloformStage);
+document.getElementById('btnExitConnectFour')?.addEventListener('click', showHoloformStage);
+els.documentKind?.addEventListener('change', updateDocumentEditor);
+els.btnGenerateDocumentDraft?.addEventListener('click', generateDocumentDraft);
+els.documentsForm?.addEventListener('submit', exportDocument);
+els.btnCloseDocuments?.addEventListener('click', closeDocumentsModal);
+els.documentsModal?.addEventListener('click', (event) => {
+  if (event.target === els.documentsModal) closeDocumentsModal();
+});
+window.addEventListener('beforeunload', (event) => {
+  if (state.recordingStarting || state.mediaRecorder?.state === 'recording') {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+  if (state.recordingUrl) URL.revokeObjectURL(state.recordingUrl);
+  if (mediaObjectUrl) URL.revokeObjectURL(mediaObjectUrl);
+});
+els.codeForm?.addEventListener('submit', submitCodeRequest);
+els.codePrompt?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    els.codeForm.requestSubmit();
+  }
+});
+
+els.btnHandsFree?.addEventListener('click', () => {
+  if (state.handsFreeEnabled) {
+    disableHandsFree('', true);
+  } else {
+    enableHandsFree();
+  }
+});
+
+els.btnMuteOut?.addEventListener('click', () => {
+  state.mutedOutput = !state.mutedOutput;
+  els.btnMuteOut.classList.toggle('muted', state.mutedOutput);
+  els.btnMuteOut.setAttribute('aria-pressed', String(state.mutedOutput));
+  els.btnMuteOut.title = state.mutedOutput ? 'Voix d’Atlas coupée (cliquer pour activer)' : 'Voix d’Atlas active (cliquer pour couper)';
+  if (els.muteOutLabel) els.muteOutLabel.textContent = state.mutedOutput ? 'VOIX OFF' : 'VOIX ON';
+  if (state.mutedOutput) stopAllPlayback();
+});
+
+els.btnTextChat?.addEventListener('click', () => {
+  const isAlreadyOpen = els.textChatStage && !els.textChatStage.classList.contains('hidden');
+  if (isAlreadyOpen) {
+    showHoloformStage();
+    return;
+  }
+  openDashboard();
+  showStage('textChatStage');
+  els.textChatInput?.focus();
+});
+
+els.btnExitTextChat?.addEventListener('click', () => {
+  showHoloformStage();
+});
+
+els.btnClearTextChat?.addEventListener('click', () => {
+  if (!els.textChatLog) return;
+  els.textChatLog.innerHTML =
+    '<div class="chat-bubble system"><span class="chat-bubble-meta">ATLAS · CANAL ÉCRIT</span><p>Conversation effacée. Écrivez votre demande ci-dessous.</p></div>';
+});
+
+els.textChatForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const value = String(els.textChatInput?.value || '').trim();
+  if (!value) return;
+  els.textChatInput.value = '';
+  const lower = value.toLowerCase();
+  if (/^(?:ouvre|affiche)\s+(?:les?\s+)?param[eè]tres?$/.test(lower)) {
+    openSettingsFlow();
+    return;
+  }
+  if (/^(?:ouvre|affiche)\s+(?:la\s+|le\s+)?(?:s[eé]curit[eé]|journal|audit)/.test(lower)) {
+    els.securityModal?.classList.remove('hidden');
+    refreshAuditLogs();
+    refreshMachinesPermissions();
+    return;
+  }
+  if (/^(?:ouvre|affiche)\s+(?:l['’]?atelier\s+de\s+)?code$/.test(lower)) {
+    els.codeModal?.classList.remove('hidden');
+    return;
+  }
+  if (els.textChatStatus) els.textChatStatus.textContent = 'Atlas traite votre message…';
+  await sendTextTurn(value, { fromVoice: false });
+  if (els.textChatStatus) els.textChatStatus.textContent = 'Mode clavier actif — idéal si le micro est indisponible';
+});
+
+// Settings, Security & Emergency Kill Switch
+let pendingSecurityAction = 'settings';
+
+function applyEmergencyUiState(emergency) {
+  const active = Boolean(emergency?.active);
+  els.emergencyBanner?.classList.toggle('hidden', !active);
+  els.btnEmergencyStop?.classList.toggle('active', active);
+  if (active) {
+    if (els.emergencyBannerReason) {
+      els.emergencyBannerReason.textContent = emergency.reason || 'Arrêt d’urgence actif : IA et actions machine bloquées.';
+    }
+    if (state.sessionActive) stopVoiceSession();
+    if (typeof stopHandsFreeWake === 'function') {
+      try { stopHandsFreeWake(); } catch {}
+    }
+    stopAllPlayback();
+    setMode('idle', 'ARRÊT D’URGENCE ACTIF');
+  } else if (state.mode === 'idle') {
+    setMode('idle', 'Cliquez pour activer Atlas');
+  }
+}
+
+async function refreshSecurityStatus() {
+  try {
+    const res = await fetch('/api/security/status');
+    if (!res.ok) return;
+    const data = await res.json();
+    applyEmergencyUiState(data.emergency);
+  } catch {
+    // ignore
+  }
+}
+
+async function triggerClientEmergencyStop() {
+  try {
+    const res = await fetch('/api/security/emergency-stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Arrêt d’urgence déclenché manuellement depuis l’interface.' }),
+    });
+    const data = await res.json();
+    applyEmergencyUiState(data.emergency || { active: true });
+    appendMessage('system', '⛔ ARRÊT D’URGENCE ACTIVÉ : toutes les sessions IA, vocales et actions machine ont été immédiatement coupées.');
+  } catch {
+    applyEmergencyUiState({ active: true });
+  }
+}
+
+async function resumeClientEmergencyStop() {
+  const res = await fetch('/api/security/emergency-resume', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Atlas-Security-Session': state.settingsSecurityToken,
+    },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    if (res.status === 403) {
+      state.settingsSecurityToken = '';
+      pendingSecurityAction = 'resume';
+      els.securityCodeModal.classList.remove('hidden');
+      els.securityCodeInput.focus();
+      return;
+    }
+    appendMessage('system', data.error || 'Impossible de réarmer Atlas.');
+    return;
+  }
+  applyEmergencyUiState(data.emergency || { active: false });
+  appendMessage('system', 'Atlas réarmé manuellement après arrêt d’urgence.');
+}
+
+async function refreshAuditLogs() {
+  if (!els.auditLogList) return;
+  try {
+    const res = await fetch('/api/audit?limit=60');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erreur lecture journal.');
+
+    if (els.auditIntegrityBadge) {
+      const ok = Boolean(data.integrity?.valid);
+      els.auditIntegrityBadge.textContent = ok
+        ? `CHAÎNE SHA-256 INTACTE (${data.integrity?.count || 0})`
+        : `ALERTE INTÉGRITÉ : ${data.integrity?.reason || 'ALTÉRÉE'}`;
+      els.auditIntegrityBadge.classList.toggle('broken', !ok);
+    }
+
+    const logs = data.logs || [];
+    if (!logs.length) {
+      els.auditLogList.innerHTML = '<div class="hint">Aucune activité enregistrée pour le moment.</div>';
+      return;
+    }
+    els.auditLogList.innerHTML = '';
+    for (const item of logs) {
+      const row = document.createElement('div');
+      row.className = `audit-entry ${item.status || 'ok'}`;
+      const top = document.createElement('div');
+      top.className = 'audit-entry-top';
+      const timeStr = new Date(item.timestamp).toLocaleTimeString('fr-FR', { hour12: false });
+      top.textContent = `[${timeStr}] ${item.category.toUpperCase()} · ${item.action} · ${String(item.status || '').toUpperCase()} (${item.machineId})`;
+      const details = document.createElement('div');
+      details.className = 'audit-entry-details';
+      details.textContent = JSON.stringify(item.details || {});
+      row.appendChild(top);
+      row.appendChild(details);
+      els.auditLogList.appendChild(row);
+    }
+  } catch (err) {
+    els.auditLogList.innerHTML = `<div class="hint">${err.message}</div>`;
+  }
+}
+
+async function refreshMachinesPermissions() {
+  if (!els.machinesList) return;
+  if (!state.settingsSecurityToken) {
+    els.machinesList.innerHTML = '<div class="hint">Déverrouillez avec votre code de sécurité pour gérer les permissions par machine.</div>';
+    return;
+  }
+  try {
+    const res = await fetch('/api/security/machines', {
+      headers: { 'X-Atlas-Security-Session': state.settingsSecurityToken },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (res.status === 403) state.settingsSecurityToken = '';
+      throw new Error(data.error || 'Accès refusé.');
+    }
+    const machines = data.machines || [];
+    const defs = data.permissionDefinitions || [];
+    els.machinesList.innerHTML = '';
+    for (const m of machines) {
+      const card = document.createElement('div');
+      card.className = 'machine-card';
+      const head = document.createElement('div');
+      head.className = 'machine-card-head';
+      head.textContent = `${m.label} (${m.machineId}) — IP: ${m.ip || '?'}`;
+      card.appendChild(head);
+
+      const grid = document.createElement('div');
+      grid.className = 'machine-perms-grid';
+      for (const def of defs) {
+        const lbl = document.createElement('label');
+        lbl.className = 'machine-perm-toggle';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = Boolean(m.permissions?.[def.key]);
+        cb.addEventListener('change', async () => {
+          const updateRes = await fetch(`/api/security/machines/${encodeURIComponent(m.machineId)}`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Atlas-Security-Session': state.settingsSecurityToken,
+            },
+            body: JSON.stringify({ permissions: { [def.key]: cb.checked } }),
+          });
+          if (!updateRes.ok) {
+            cb.checked = !cb.checked;
+          } else {
+            refreshAuditLogs();
+          }
+        });
+        const span = document.createElement('span');
+        span.textContent = def.label;
+        lbl.appendChild(cb);
+        lbl.appendChild(span);
+        grid.appendChild(lbl);
+      }
+      card.appendChild(grid);
+      els.machinesList.appendChild(card);
+    }
+  } catch (err) {
+    els.machinesList.innerHTML = `<div class="hint">${err.message}</div>`;
+  }
+}
+
+els.btnEmergencyStop?.addEventListener('click', triggerClientEmergencyStop);
+els.btnEmergencyResume?.addEventListener('click', () => {
+  if (!state.settingsSecurityToken) {
+    pendingSecurityAction = 'resume';
+    els.securityCodeModal.classList.remove('hidden');
+    els.securityCodeInput.focus();
+    return;
+  }
+  resumeClientEmergencyStop();
+});
+window.addEventListener('keydown', (event) => {
+  if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'x') {
+    event.preventDefault();
+    triggerClientEmergencyStop();
+  }
+});
+
+els.btnSecurity?.addEventListener('click', () => {
+  els.securityModal?.classList.remove('hidden');
+  refreshAuditLogs();
+  refreshMachinesPermissions();
+});
+els.btnCloseSecurity?.addEventListener('click', () => els.securityModal?.classList.add('hidden'));
+els.securityModal?.addEventListener('click', (event) => {
+  if (event.target === els.securityModal) els.securityModal.classList.add('hidden');
+});
+els.btnRefreshAudit?.addEventListener('click', refreshAuditLogs);
+els.btnUnlockMachines?.addEventListener('click', () => {
+  if (state.settingsSecurityToken) {
+    refreshMachinesPermissions();
+    return;
+  }
+  pendingSecurityAction = 'security';
+  els.securityCodeModal.classList.remove('hidden');
+  els.securityCodeInput.focus();
+});
+
+const closeModal = () => els.settingsModal.classList.add('hidden');
+const closeSecurityCodeModal = () => {
+  els.securityCodeModal.classList.add('hidden');
+  els.securityCodeInput.value = '';
+  els.securityCodeStatus.textContent = '';
+};
+function openSettingsFlow() {
+  if (state.settingsSecurityToken) {
+    els.settingsModal.classList.remove('hidden');
+    return;
+  }
+  pendingSecurityAction = 'settings';
+  els.securityCodeModal.classList.remove('hidden');
+  els.securityCodeInput.focus();
+}
+
+els.btnSettings?.addEventListener('click', openSettingsFlow);
+els.securityCodeModal.addEventListener('click', (event) => {
+  if (event.target === els.securityCodeModal) closeSecurityCodeModal();
+});
+els.btnCancelSecurityCode.addEventListener('click', closeSecurityCodeModal);
+els.securityCodeForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = els.securityCodeForm.querySelector('button[type="submit"]');
+  button.disabled = true;
+  els.securityCodeStatus.textContent = '';
+  try {
+    const response = await fetch('/api/security/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ securityCode: els.securityCodeInput.value }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Impossible de vérifier le code.');
+    if (typeof data.token !== 'string' || !data.token) throw new Error('Réponse de sécurité invalide.');
+    state.settingsSecurityToken = data.token;
+    await loadConfig();
+    closeSecurityCodeModal();
+    if (pendingSecurityAction === 'resume') {
+      await resumeClientEmergencyStop();
+    } else if (pendingSecurityAction === 'security') {
+      els.securityModal?.classList.remove('hidden');
+      await refreshMachinesPermissions();
+    } else {
+      els.settingsModal.classList.remove('hidden');
+    }
+  } catch (error) {
+    state.settingsSecurityToken = '';
+    els.securityCodeStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+els.btnCloseSettings.addEventListener('click', closeModal);
+els.btnCancelSettings.addEventListener('click', closeModal);
+
+els.settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (els.cfgMicId) {
+    state.selectedMicId = els.cfgMicId.value;
+    localStorage.setItem('atlas_mic_id', state.selectedMicId);
+  }
+  const payload = {
+    userName: els.cfgUserName.value.trim(),
+    city: els.cfgCity.value,
+    engine: els.cfgEngine.value,
+    llmProvider: els.cfgLlmProvider ? els.cfgLlmProvider.value : 'auto',
+    geminiApiKey: els.cfgGeminiKey.value,
+    geminiLiveModel: els.cfgGeminiLiveModel.value,
+    geminiVoice: els.cfgGeminiVoice.value,
+    groqApiKey: els.cfgGroqKey.value,
+    mistralApiKey: els.cfgMistralKey ? els.cfgMistralKey.value : undefined,
+    mistralModel: els.cfgMistralModel ? els.cfgMistralModel.value : undefined,
+    openRouterApiKey: els.cfgOpenRouterKey ? els.cfgOpenRouterKey.value : undefined,
+    openRouterModel: els.cfgOpenRouterModel ? els.cfgOpenRouterModel.value : undefined,
+    openAiApiKey: els.cfgOpenAiKey ? els.cfgOpenAiKey.value : undefined,
+    openAiModel: els.cfgOpenAiModel ? els.cfgOpenAiModel.value : undefined,
+    anthropicApiKey: els.cfgAnthropicKey ? els.cfgAnthropicKey.value : undefined,
+    anthropicModel: els.cfgAnthropicModel ? els.cfgAnthropicModel.value : undefined,
+    resendApiKey: els.cfgResendKey ? els.cfgResendKey.value : undefined,
+    resendFromEmail: els.cfgResendFromEmail ? els.cfgResendFromEmail.value.trim() : undefined,
+    footballDataApiKey: els.cfgFootballDataKey ? els.cfgFootballDataKey.value : undefined,
+    theOddsApiKey: els.cfgOddsApiKey ? els.cfgOddsApiKey.value : undefined,
+    ballDontLieApiKey: els.cfgBallDontLieKey ? els.cfgBallDontLieKey.value : undefined,
+    ttsVoice: els.cfgTtsVoice.value,
+  };
+
+  try {
+    const response = await fetch('/api/config', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Atlas-Security-Session': state.settingsSecurityToken,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const data = await response.json();
+      if (response.status === 403) {
+        state.settingsSecurityToken = '';
+        closeModal();
+        els.securityCodeModal.classList.remove('hidden');
+      }
+      appendMessage('system', data.error || 'La configuration n’a pas pu être enregistrée.');
+      return;
+    }
+
+    await loadConfig();
+  } catch (error) {
+    appendMessage('system', `La configuration n’a pas pu être enregistrée : ${error.message}`);
+    return;
+  }
+
+  closeModal();
+  if (state.sessionActive) {
+    stopVoiceSession();
+  }
+  appendMessage('system', 'Configuration enregistrée et appliquée.');
+});
+
+function setupPlanner() {
+  document.querySelectorAll('[data-planner-tab]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      plannerTab = tab.dataset.plannerTab;
+      document.querySelectorAll('[data-planner-tab]').forEach((item) => item.classList.toggle('active', item === tab));
+      els.taskForm?.classList.toggle('hidden', plannerTab !== 'tasks');
+      els.eventForm?.classList.toggle('hidden', plannerTab !== 'agenda');
+      refreshPlanner();
+    });
+  });
+
+  els.taskForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const title = els.taskTitle.value.trim();
+    if (!title) return;
+    await fetch('/api/planner/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        dueAt: els.taskDueAt.value ? dateTimeLocalToCongoISOString(els.taskDueAt.value) : null,
+        priority: els.taskPriority.value,
+      }),
+    });
+    els.taskForm.reset();
+    refreshPlanner();
+  });
+
+  const eventForm = els.eventForm;
+  eventForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const title = document.getElementById('eventTitle').value.trim();
+    const startAt = document.getElementById('eventStartAt').value;
+    if (!title || !startAt) return;
+    await fetch('/api/planner/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        startAt: dateTimeLocalToCongoISOString(startAt),
+        endAt: document.getElementById('eventEndAt').value
+          ? dateTimeLocalToCongoISOString(document.getElementById('eventEndAt').value)
+          : null,
+        location: document.getElementById('eventLocation').value.trim(),
+      }),
+    });
+    eventForm.reset();
+    refreshPlanner();
+  });
+}
+
+// Boot
+(async function init() {
+  startHudClock();
+  updateHandsFreeButton();
+  setupPlanner();
+  setupWorldScout();
+  setupWorldLive();
+  window.AtlasChess?.refresh();
+  window.AtlasCheckers?.refresh();
+  await restoreHandsFreePreference();
+  startDeviceWeather();
+  await refreshPlanner();
+  await refreshSecurityStatus();
+  connectEventsSocket();
+})();
