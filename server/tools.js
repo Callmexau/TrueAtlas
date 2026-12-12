@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { DATA_DIR, loadConfig } from './config.js';
 import { sendResendEmail } from './resend.js';
 import { getLiveSports } from './sports.js';
+import { convertCurrency } from './marketRates.js';
 import { getCheckersState, playTurnAgainstAtlas as playCheckersTurn, startNewCheckersGame } from './checkersEngine.js';
 import { getChessState, playTurnAgainstAtlas, startNewChessGame } from './chessEngine.js';
 import { connectFourGetState, connectFourNewGame, connectFourPlayMove, ticTacToeGetState, ticTacToeNewGame, ticTacToePlayMove } from './boardGamesEngine.js';
@@ -746,14 +747,14 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'show_tools',
-    description: 'Affiche le panneau local des minuteurs, chronomètre, calculatrice, enregistreur vocal, dé et pièce.',
+    description: 'Ouvre le menu Atlas des outils et des jeux, ou affiche directement une section du menu.',
     parameters: {
       type: 'OBJECT',
       properties: {
         section: {
           type: 'STRING',
-          enum: ['all', 'timer', 'stopwatch', 'calculator', 'recorder', 'dice', 'coin'],
-          description: 'Ouvre uniquement l’outil demandé, ou tout le panneau avec « all ».',
+          enum: ['all', 'games', 'timer', 'stopwatch', 'calculator', 'recorder', 'dice', 'coin'],
+          description: 'Ouvre les jeux avec « games », un outil donné, ou tout le menu avec « all ».',
         },
       },
     },
@@ -904,6 +905,22 @@ export const TOOL_DEFINITIONS = [
       type: 'OBJECT',
       properties: {
         youtubeUrl: { type: 'STRING', description: 'Lien HTTPS YouTube fourni par l’utilisateur; aucun autre domaine n’est accepté.' },
+      },
+    },
+  },
+  {
+    name: 'show_cognitive_map',
+    description: 'Ouvre le module visuel de cartographie cognitive pour analyser une idée, relier des connaissances, préparer une stratégie ou cartographier un projet. Préremplis le mode et le sujet s’ils sont connus; l’utilisateur lance explicitement l’analyse.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        mode: {
+          type: 'STRING',
+          enum: ['mind', 'knowledge', 'strategic', 'project'],
+          description: 'Type de carte : idée/mind mapping, knowledge, stratégique ou projet.',
+        },
+        idea: { type: 'STRING', description: 'Sujet, idée, objectif ou nom de projet à préremplir.' },
+        context: { type: 'STRING', description: 'Contexte fourni explicitement par l’utilisateur à préremplir.' },
       },
     },
   },
@@ -1080,6 +1097,19 @@ export const TOOL_DEFINITIONS = [
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
+    name: 'convert_currency',
+    description: 'Convertit un montant entre deux devises à partir du dernier cours disponible en ligne. Utilise les codes ISO à trois lettres (EUR, USD, XAF). Indique que le cours est indicatif, peut être retardé ou correspondre à la clôture, et donne son horodatage.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        amount: { type: 'NUMBER', description: 'Montant positif ou nul à convertir.' },
+        fromCurrency: { type: 'STRING', description: 'Code ISO de la devise source, par exemple EUR.' },
+        toCurrency: { type: 'STRING', description: 'Code ISO de la devise cible, par exemple XAF.' },
+      },
+      required: ['amount', 'fromCurrency', 'toCurrency'],
+    },
+  },
+  {
     name: 'get_live_sports',
     description: 'Consulte les scores et matchs récents ou à venir de football et de NBA via les fournisseurs configurés. Utilise cet outil pour toute question sur des scores ou matchs actuels; signale explicitement les fournisseurs non configurés ou en erreur.',
     parameters: { type: 'OBJECT', properties: {} },
@@ -1184,6 +1214,7 @@ const TOOL_PERMISSIONS = {
   web_search: 'webAccess',
   fetch_webpage: 'webAccess',
   search_knowledge: 'webAccess',
+  convert_currency: 'webAccess',
   remember_fact: 'memoryWrite',
   forget_memory: 'memoryWrite',
   open_folder: 'machineControl',
@@ -1230,6 +1261,10 @@ export async function executeTool(name, args = {}) {
 
 async function executeToolInternal(name, args = {}) {
   switch (name) {
+    case 'convert_currency': {
+      return convertCurrency(args.amount, args.fromCurrency, args.toCurrency);
+    }
+
     case 'get_live_sports': {
       return getLiveSports();
     }
@@ -1718,9 +1753,17 @@ async function executeToolInternal(name, args = {}) {
       return { shown: true, localOnly: true };
     }
 
+    case 'show_cognitive_map': {
+      const mode = ['mind', 'knowledge', 'strategic', 'project'].includes(args.mode) ? args.mode : 'mind';
+      const idea = typeof args.idea === 'string' ? args.idea.trim().slice(0, 3000) : '';
+      const context = typeof args.context === 'string' ? args.context.trim().slice(0, 7000) : '';
+      if (uiNotifier) uiNotifier({ type: 'show_cognitive_map', mode, idea, context });
+      return { shown: true, mode, prefilled: Boolean(idea) };
+    }
+
     case 'show_tools': {
       const section = args.section || 'all';
-      if (!['all', 'timer', 'stopwatch', 'calculator', 'recorder', 'dice', 'coin'].includes(section)) {
+      if (!['all', 'games', 'timer', 'stopwatch', 'calculator', 'recorder', 'dice', 'coin'].includes(section)) {
         return { error: 'Outil demandé inconnu.' };
       }
       if (uiNotifier) uiNotifier({ type: 'show_tools', section });

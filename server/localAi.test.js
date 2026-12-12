@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
-import { analyzeImage, createExcelDocument, createWordDocument, draftDocument, safeDownloadName } from './localAi.js';
+import {
+  analyzeImage,
+  createExcelDocument,
+  createWordDocument,
+  draftDocument,
+  generateCognitiveMap,
+  safeDownloadName,
+} from './localAi.js';
 
 test('Word export creates a valid Office document archive', async () => {
   const buffer = await createWordDocument({ title: 'Compte rendu', content: 'Première ligne\nDeuxième ligne' });
@@ -68,6 +75,81 @@ test('draftDocument and analyzeImage prioritize configured cloud APIs before Oll
     assert.equal(vision.provider, 'gemini');
     assert.equal(vision.answer, 'Observation visuelle cloud.');
     assert.equal(calledUrls.some((u) => u.includes('127.0.0.1:11434')), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('cognitive mapping returns validated visual nodes and actionable recommendations', async () => {
+  const originalFetch = globalThis.fetch;
+  const map = {
+    title: 'Service de livraison locale',
+    summary: 'Une piste à tester auprès de commerces de proximité.',
+    nodes: [
+      { id: 'root', label: 'Livraison locale', type: 'root', description: 'Sujet à explorer.' },
+      { id: 'pilot', label: 'Commerces pilotes', type: 'theme', description: 'Identifier trois partenaires.' },
+    ],
+    links: [{ source: 'root', target: 'pilot', label: 'valider auprès de', kind: 'branch' }],
+    recommendations: ['Interroger trois commerçants avant d’investir.'],
+    questions: ['Quel budget est disponible ?'],
+  };
+  let requestBody;
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify(map) } }] }),
+    };
+  };
+
+  try {
+    const result = await generateCognitiveMap(
+      { mode: 'mind', idea: 'Créer un service de livraison locale', context: 'Brazzaville' },
+      { groqApiKey: 'groq-test', groqModel: 'test-model' }
+    );
+    assert.equal(result.title, map.title);
+    assert.equal(result.nodes.length, 2);
+    assert.equal(result.links[0].target, 'pilot');
+    assert.match(result.recommendations[0], /trois commerçants/);
+    assert.equal(result.provider, 'groq');
+    assert.equal(result.localOnly, false);
+    assert.match(requestBody.messages[1].content, /Brazzaville/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('cognitive mapping rejects malformed graph links and invalid modes', async () => {
+  const originalFetch = globalThis.fetch;
+  const malformedMap = {
+    title: 'Carte invalide',
+    summary: 'Test',
+    nodes: [
+      { id: 'root', label: 'Sujet', type: 'root' },
+      { id: 'theme', label: 'Thème', type: 'theme' },
+    ],
+    links: [{ source: 'root', target: 'missing', label: 'lien' }],
+    recommendations: ['Préciser le sujet.'],
+  };
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: JSON.stringify(malformedMap) } }] }),
+    };
+  };
+
+  try {
+    await assert.rejects(
+      () => generateCognitiveMap({ mode: 'mind', idea: 'Sujet à cartographier' }, { groqApiKey: 'groq-test' }),
+      /connexion de la carte pointe/
+    );
+    await assert.rejects(
+      () => generateCognitiveMap({ mode: 'unknown', idea: 'Sujet à cartographier' }, { groqApiKey: 'groq-test' }),
+      /type de cartographie valide/
+    );
+    assert.equal(fetchCalled, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

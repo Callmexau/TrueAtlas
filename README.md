@@ -20,9 +20,29 @@ Le navigateur reçoit automatiquement une session locale HttpOnly; aucun code de
    - Nécessite une clé gratuite Google AI Studio (`https://aistudio.google.com/apikey`), à coller directement dans **Paramètres & Clés API** (ou dans `.env`).
 2. **Pipeline Hybride (Groq Whisper + LLM + Edge Neural TTS)** :
    - Détection automatique de parole (mains libres), transcription et conversation avec choix de fournisseurs : Groq, Gemini, OpenAI, Anthropic, Mistral ou OpenRouter.
+   - La transcription peut utiliser **whisper.cpp en local**; l’audio reste sur le PC.
    - Synthèse vocale française via **Henri (`fr-FR-HenriNeural`)** en mode Pipeline; en mode navigateur, Atlas reprend la première voix française disponible du navigateur.
 3. **Mode Navigateur Local (0 clé requise)** :
-   - Utilise la reconnaissance vocale intégrée au navigateur + synthèse vocale + outils locaux (heure, météo, minuteurs, chronomètre, calculs, dé, pile ou face, tâches, mémoire).
+   - Utilise la reconnaissance vocale intégrée au navigateur + synthèse vocale + outils locaux (heure, météo, minuteurs, chronomètre, calculs, dé, pile ou face, tâches, mémoire). Selon le navigateur, sa reconnaissance vocale peut nécessiter Internet.
+
+### Reconnaissance vocale locale avec whisper.cpp
+
+Installez [whisper.cpp](https://github.com/ggml-org/whisper.cpp) et téléchargez un modèle **multilingue** (par exemple `ggml-small.bin`) avant de passer hors ligne. Dans `.env`, renseignez les chemins vers `whisper-cli.exe` et le modèle :
+
+```env
+ATLAS_STT_PROVIDER=local
+ATLAS_WHISPER_CPP_PATH=C:\tools\whisper.cpp\build\bin\Release\whisper-cli.exe
+ATLAS_WHISPER_MODEL_PATH=C:\tools\whisper.cpp\models\ggml-small.bin
+```
+
+Redémarrez Atlas après toute modification des chemins dans `.env`.
+
+Le choix peut également être réglé dans **Paramètres avancés → Reconnaissance vocale** :
+- `auto` utilise whisper.cpp si l’exécutable et le modèle sont détectés; sinon, les fournisseurs de transcription configurés restent disponibles.
+- `local` utilise exclusivement whisper.cpp et échoue explicitement s’il n’est pas prêt; l’audio n’est jamais envoyé en repli vers une API.
+- `cloud` conserve la transcription actuelle par API.
+
+Le mode local utilise la détection de parole et la transcription WAV sur le serveur Atlas. En veille, la détection locale réveille Atlas dès qu’une voix est détectée, sans filtrer un mot-clé; les mots de réveil précis ne sont pas disponibles hors ligne. La transcription reste locale, mais le texte reconnu peut encore être transmis au fournisseur conversationnel configuré. Pour garder aussi les échanges texte sur le PC, n’activez pas de fournisseur conversationnel distant.
 
 ## Outils intégrés d'Atlas
 
@@ -32,14 +52,17 @@ Le navigateur reçoit automatiquement une session locale HttpOnly; aucun code de
 - **Recherche de connaissances** (Wikipédia FR, sans clé)
 - **Mémoire persistante d’Atlas** (`data/memory.json`) — conserve les faits utiles à la continuité, avec un plafond de 300 éléments/256 Kio et un résumé de contexte limité; les souvenirs peuvent être mis à jour ou supprimés. Atlas n’explore pas la mémoire privée d’autres applications.
 - **Gestionnaire de tâches & agenda** (`data/tasks.json`, `data/events.json`) — échéances, priorité, statut, rendez-vous et alerte minuteur. Les alertes de fin de minuteur sont visuelles uniquement; activez les notifications système dans l’outil Minuteur pour les recevoir hors de la page.
+- **Menu Atlas** — le bouton MENU de la navbar donne accès au minuteur, chronomètre, calculatrice, enregistreur, dé, pièce, espace visuel, documents, atelier de code, cartographie cognitive et à tous les jeux.
 - **Fenêtres OUTILS dédiées** — minuteur, chronomètre au centième, calculatrice arithmétique sécurisée, enregistreur vocal, dé à six faces et pièce ont chacun leur fenêtre. Le dé et la pièce ont des animations de lancer et des résultats aléatoires; Atlas peut aussi les lancer à la voix. Fermeture manuelle ou automatique après cinq minutes sans interaction. Fermer pendant un enregistrement l’arrête et le sauvegarde localement.
 - **Enregistreur vocal** — utilise le microphone après un clic explicite; lecture et téléchargement restent locaux au navigateur, sans téléversement audio.
 - **Actions sur le PC Windows** — rechercher les applications du menu Démarrer, y compris les applications Microsoft Store, les lancer, inspecter leur fenêtre et saisir du texte ou activer des boutons accessibles explicitement nommés. Atlas n’exécute pas de commandes arbitraires pour lancer une application.
-- **Échecs, dames internationales, morpion, puissance 4, bataille navale et démineur** — parties jouables à la voix ou directement depuis l’interface. Les navires adverses restent côté serveur; le démineur garantit un premier clic sûr.
+- **Échecs, dames internationales, morpion, puissance 4, bataille navale et démineur** — accessibles depuis le menu MENU, ces parties sont jouables à la voix ou directement depuis l’interface. Les navires adverses restent côté serveur; le démineur garantit un premier clic sûr.
 - **Mode ambiance lounge** — éclairage tamisé animé et lancement de la musique dans un lecteur local (iTunes prioritaire) après approbation visible. Atlas ne choisit pas de musique et signale clairement les commandes de lecture indisponibles.
 - **Atelier de code local** — analyse et modifications ciblées du workspace avec Ollama, accès limité aux fichiers texte du projet, secrets exclus et aucun code envoyé aux fournisseurs IA distants. Les modifications nécessitent une demande explicite; les scripts visibles demandent une confirmation avant lancement.
 - **Espace visuel et documents** — prévisualisation locale d’images, PDF et vidéos, et affichage de vidéos YouTube explicitement fournies. L’analyse d’images et la rédaction de brouillons Word/Excel utilisent uniquement Ollama sur la machine. Les exports DOCX/XLSX sont générés localement; les valeurs Excel sont écrites comme cellules, jamais comme formules. Pour activer l’analyse et les brouillons, installe Ollama puis le modèle `qwen2.5vl:3b` (`ollama pull qwen2.5vl:3b`). Sans modèle installé, ces actions signalent clairement leur indisponibilité. La génération d’images n’est pas encore prise en charge.
-- **WORLD SCOUT** — veille automatique sur les marchés publics, opportunités commerciales et économiques, idées légales de revenus et indicateurs boursiers. Les cotations restent en tête du widget; les pistes et leur synthèse défilent automatiquement. Atlas met en avant une piste à examiner; vérifiez les informations à la source.
+- **Cartographie cognitive visuelle** — crée des cartes mentales, relie des connaissances, explore une stratégie (obstacles, opportunités et scénarios) ou visualise un projet (modules, dépendances, tâches et jalons). La carte SVG est interactive : sélection des nœuds, détails, zoom et recommandations concrètes. Ouvre-la depuis la navbar ou dis « crée une carte mentale sur … » / « ouvre une carte stratégique sur … ». Atlas utilise le fournisseur IA configuré, avec Ollama en solution locale si disponible. Seuls le sujet et le contexte saisis sont transmis à l’IA; les souvenirs, tâches et événements locaux ne sont ajoutés qu’après activation explicite de l’option dédiée en mode Connaissances. Atlas ne lit pas automatiquement le workspace pour cartographier un projet.
+- **WORLD SCOUT** — veille automatique sur les marchés publics, opportunités commerciales et économiques, idées légales de revenus et cotations du CAC 40, S&P 500, EUR/USD et du contrat à terme sur l’or (USD/once troy). Les cartes affichent valeur, variation et horodatage de la dernière cotation Yahoo Finance; ces cours indicatifs peuvent être retardés ou figés à la clôture. Les pistes et leur synthèse défilent automatiquement. Atlas met en avant une piste à examiner; vérifiez les informations à la source.
+- **Convertisseur de devises** — demandez par exemple « Convertis 100 EUR en XAF ». Atlas récupère le dernier cours Yahoo Finance disponible, indique son horodatage et précise que le taux est indicatif. La conversion nécessite Internet et les paires non disponibles auprès du fournisseur sont signalées.
 - **WORLD LIVE** — fil international BBC trié automatiquement selon les signaux d’urgence et la fraîcheur; les titres et la synthèse défilent ensemble. Actualisation toutes les cinq minutes.
 - **Proactivité** — Atlas peut proposer des pistes et prochaines étapes à partir du contexte et des flux affichés. Il ne réalise pas d'actions externes sans demande explicite.
 - **Finances & projets** — budgets, trésorerie, dépenses, coûts, marges et scénarios; territoire de référence : République du Congo (Congo-Brazzaville), zone CEMAC/XAF. Atlas doit distinguer ce pays de la RDC, présenter ses hypothèses et ne pas inventer de taux ou de règles actuelles. Toute création/modification de tâches ou d’événements à partir d’un plan financier demande une confirmation.

@@ -47,6 +47,7 @@ import {
   createExcelDocument,
   createWordDocument,
   draftDocument,
+  generateCognitiveMap,
   safeDownloadName,
 } from './localAi.js';
 import {
@@ -420,6 +421,60 @@ app.post('/api/media/analyze', async (req, res) => {
       || error.cause?.code === 'ECONNREFUSED'
       || error.name === 'TimeoutError';
     res.status(unavailable ? 503 : 400).json({ error: error.message || 'Analyse locale impossible.' });
+  }
+});
+
+app.post('/api/cognitive-map', async (req, res) => {
+  if (isEmergencyStopped()) {
+    return res.status(503).json({ error: 'Arrêt d’urgence actif : analyse suspendue.' });
+  }
+  try {
+    const input = req.body || {};
+    let context = String(input.context || '').trim();
+    if (input.includeAtlasContext === true) {
+      if (input.mode !== 'knowledge') {
+        return res.status(400).json({ error: 'Les données locales d’Atlas ne peuvent être ajoutées qu’à une carte de connaissances.' });
+      }
+      if (context.length > 3000) {
+        return res.status(400).json({ error: 'Réduis le contexte saisi à 3 000 caractères pour inclure aussi les données locales.' });
+      }
+      const localKnowledge = {
+        memories: getMemories().slice(-8).map((item) => ({
+          fact: String(item.key).slice(0, 80),
+          detail: String(item.value).slice(0, 180),
+        })),
+        tasks: getTasks().slice(0, 8).map((item) => ({
+          task: String(item.title || '').slice(0, 120),
+          status: String(item.status || 'unknown').slice(0, 40),
+        })),
+        events: getEvents().slice(-8).map((item) => ({
+          event: String(item.title || '').slice(0, 120),
+          date: String(item.startAt || '').slice(0, 40),
+          location: String(item.location || '').slice(0, 100),
+        })),
+      };
+      context = [
+        context,
+        `Données locales Atlas explicitement sélectionnées par l’utilisateur : ${JSON.stringify(localKnowledge)}`,
+      ].filter(Boolean).join('\n\n');
+    }
+
+    const result = await generateCognitiveMap({ ...input, context });
+    recordAuditEvent({
+      category: 'ai_analysis',
+      action: 'cognitive_map',
+      status: 'ok',
+      machineId: req.atlasMachineId,
+      details: { mode: result.mode, provider: result.provider },
+    });
+    res.json(result);
+  } catch (error) {
+    const unavailable = /Ollama local|n’est pas installé|indisponible/i.test(error.message)
+      || error.cause?.code === 'ECONNREFUSED'
+      || error.name === 'TimeoutError';
+    res.status(unavailable ? 503 : 400).json({
+      error: redactSensitiveData(error.message || 'Cartographie cognitive impossible.'),
+    });
   }
 });
 

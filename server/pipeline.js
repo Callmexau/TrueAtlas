@@ -6,15 +6,28 @@ import { isStandbyPhrase } from '../public/wake-phrases.js';
 import { assertNotEmergencyStopped, registerActiveAbortController } from './emergencyStop.js';
 import { assertMachinePermission } from './machinePermissions.js';
 import { redactSensitiveData } from './securityPrivacy.js';
+import { getLocalSpeechStatus, resolveSpeechProvider, transcribeLocalAudio } from './localSpeech.js';
 
 /**
- * Transcribes WAV/WebM audio with Groq, OpenAI, or Gemini (with automatic fallback across configured APIs).
+ * Transcribes audio locally when configured, otherwise through the available cloud providers.
  */
 export async function transcribeAudio(audioBase64, mimeType = 'audio/wav', cfg = loadConfig()) {
   assertNotEmergencyStopped();
   assertMachinePermission('voiceAndChat');
   const buffer = Buffer.from(audioBase64, 'base64');
   if (buffer.length < 400) return '';
+
+  const localSpeech = getLocalSpeechStatus();
+  const provider = resolveSpeechProvider(cfg.sttProvider, localSpeech.available);
+  if (provider === 'local') {
+    const abortController = new AbortController();
+    const unregisterAbort = registerActiveAbortController(abortController);
+    try {
+      return await transcribeLocalAudio(buffer, mimeType, { signal: abortController.signal });
+    } finally {
+      unregisterAbort();
+    }
+  }
 
   const ext = mimeType.includes('webm') ? 'webm' : 'wav';
   const errors = [];
@@ -371,6 +384,33 @@ export async function runLocalFallback(userText, cfg, location = null) {
     return { reply: 'Exaucé Jackson m’a créé.', toolsUsed };
   }
 
+  const mapRequest = /\b(?:carte mentale|mind map|cartographie|knowledge map|carte de connaissances|strategic map|carte strategique|carte de projet)\b/.test(normalizedQuery)
+    && /\b(?:ouvre|affiche|montre|cree|fais|construis|analyse|visualise|cartographie)\b/.test(normalizedQuery);
+  if (mapRequest) {
+    const mode = /\b(?:connaissance|knowledge)\b/.test(normalizedQuery)
+      ? 'knowledge'
+      : /\b(?:strategique|strategie|strategic)\b/.test(normalizedQuery)
+        ? 'strategic'
+        : /\b(?:projet|architecture|project)\b/.test(normalizedQuery)
+          ? 'project'
+          : 'mind';
+    const subjectMatch = normalizedQuery.match(/\b(?:sur|concernant|autour de)\s+(.+)$/);
+    const idea = (subjectMatch ? subjectMatch[1] : normalizedQuery)
+      .replace(/^(?:atlas[, ]*)?(?:ouvre|affiche|montre|cree|fais|construis|analyse|visualise|cartographie)\s+/i, '')
+      .replace(/^(?:une?\s+)?(?:carte mentale|mind map|cartographie cognitive|cartographie des connaissances|carte de connaissances|cartographie strategique|carte strategique|carte de projet)\b/i, '')
+      .replace(/^(?:sur|de|pour|autour de)\s+/i, '')
+      .replace(/^(?:mon idee|mon objectif|mon projet)\s*/i, '')
+      .trim()
+      .slice(0, 3000);
+    const args = { mode, idea };
+    const result = await executeTool('show_cognitive_map', args);
+    toolsUsed.push({ name: 'show_cognitive_map', args, result });
+    return {
+      reply: `J’ouvre la cartographie ${mode === 'mind' ? 'mentale' : mode === 'knowledge' ? 'des connaissances' : mode === 'strategic' ? 'stratégique' : 'du projet'}${idea ? ` sur « ${idea} »` : ''}. Vérifie le sujet puis lance l’analyse.`,
+      toolsUsed,
+    };
+  }
+
   if (/\batlas\b/.test(normalizedQuery) && /\b(?:signifie|signification|veut dire|acronyme|developpe)\b/.test(normalizedQuery)) {
     return {
       reply: 'En dehors de la mythologie, ATLAS signifie « Assistant de Traitement Logique et d’Analyse Stratégique ».',
@@ -391,8 +431,42 @@ export async function runLocalFallback(userText, cfg, location = null) {
     return { reply: `Le dé indique ${res.value}.`, toolsUsed };
   }
 
-  if (/\b(?:ouvre|affiche|montre)\b.*\b(?:outils|calculatrice|enregistreur|chronometre|minuteur|de|dice|piece|pile|face)\b/.test(normalizedQuery)) {
-    const section = /\bcalculatrice\b/.test(normalizedQuery)
+  const currencyMatch = userText.match(
+    /\b(?:convertis?|convertir|conversion|combien\s+(?:font|fait|vaut|valent))\s+([\d][\d\s.,]*?)\s*([a-z]{3})\s+(?:en|vers|to)\s*([a-z]{3})\b/i
+  );
+  if (currencyMatch) {
+    const rawAmount = currencyMatch[1].replace(/\s/g, '');
+    const normalizedAmount = rawAmount.includes(',')
+      ? rawAmount.replace(/\./g, '').replace(',', '.')
+      : rawAmount;
+    const args = {
+      amount: Number(normalizedAmount),
+      fromCurrency: currencyMatch[2],
+      toCurrency: currencyMatch[3],
+    };
+    const res = await executeTool('convert_currency', args);
+    toolsUsed.push({ name: 'convert_currency', args, result: res });
+    if (res.error) return { reply: res.error, toolsUsed };
+
+    const amountLabel = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 }).format(res.amount);
+    const convertedLabel = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 4 }).format(res.convertedAmount);
+    const quoteDescription = res.method === 'identity'
+      ? 'les deux devises sont identiques'
+      : `au dernier cours disponible (${new Date(res.quotedAt).toLocaleString('fr-FR', {
+        dateStyle: 'short',
+        timeStyle: 'short',
+        timeZone: 'Africa/Kinshasa',
+      })}). Cours indicatif Yahoo Finance, susceptible d’être retardé`;
+    return {
+      reply: `${amountLabel} ${res.fromCurrency} valent environ ${convertedLabel} ${res.toCurrency}, ${quoteDescription}.`,
+      toolsUsed,
+    };
+  }
+
+  if (/\b(?:ouvre|affiche|montre)\b.*\b(?:outils|menu|jeux|jeu|calculatrice|enregistreur|chronometre|minuteur|de|dice|piece|pile|face)\b/.test(normalizedQuery)) {
+    const section = /\b(?:jeux|parties)\b/.test(normalizedQuery)
+      ? 'games'
+      : /\bcalculatrice\b/.test(normalizedQuery)
       ? 'calculator'
       : /\b(?:enregistreur|enregistrer)\b/.test(normalizedQuery)
         ? 'recorder'
@@ -412,7 +486,9 @@ export async function runLocalFallback(userText, cfg, location = null) {
       reply: section === 'recorder'
         ? 'J’ouvre l’enregistreur vocal. Pour protéger votre vie privée, l’enregistrement ne démarrera qu’après votre clic sur Enregistrer.'
         : section === 'all'
-          ? 'J’ouvre le panneau Outils.'
+          ? 'J’ouvre le menu Atlas.'
+          : section === 'games'
+            ? 'J’ouvre le menu des jeux.'
           : section === 'dice'
             ? 'J’ouvre le dé à six faces. Demandez-moi de le lancer ou appuyez sur Lancer le dé.'
             : section === 'coin'
@@ -1090,6 +1166,7 @@ const UI_STAGE_TOOLS = new Set([
   'show_tools',
   'show_media',
   'show_documents',
+  'show_cognitive_map',
   'start_ambience',
   'chess_new_game',
   'checkers_new_game',

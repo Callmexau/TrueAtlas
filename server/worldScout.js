@@ -1,4 +1,5 @@
 import { neutralizeInjectionLines } from './promptGuard.js';
+import { getYahooChartQuote } from './marketRates.js';
 
 const CATEGORY_QUERIES = {
   public: 'appel d’offres marchés publics opportunités internationales',
@@ -9,9 +10,10 @@ const CATEGORY_QUERIES = {
 };
 
 const WATCH_SYMBOLS = [
-  { symbol: '^FCHI', label: 'CAC 40' },
-  { symbol: '^GSPC', label: 'S&P 500' },
-  { symbol: 'EURUSD=X', label: 'EUR/USD' },
+  { symbol: '^FCHI', label: 'CAC 40', unit: 'pts' },
+  { symbol: '^GSPC', label: 'S&P 500', unit: 'pts' },
+  { symbol: 'EURUSD=X', label: 'EUR/USD', unit: 'USD' },
+  { symbol: 'GC=F', label: 'Or (futures)', unit: 'USD/oz' },
 ];
 
 const cache = new Map();
@@ -65,19 +67,14 @@ async function fetchMarketQuotes() {
   const quotes = [];
   for (const item of WATCH_SYMBOLS) {
     try {
-      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.symbol)}?range=5d&interval=1d`;
-      const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
-      if (!response.ok) continue;
-      const data = await response.json();
-      const result = data.chart?.result?.[0];
-      const closes = result?.indicators?.quote?.[0]?.close?.filter(Number.isFinite) || [];
-      if (closes.length < 2) continue;
-      const previous = closes.at(-2);
-      const latest = closes.at(-1);
+      const quote = await getYahooChartQuote(item.symbol);
+      if (!Number.isFinite(quote.previous) || quote.previous === 0) continue;
       quotes.push({
         label: item.label,
-        value: Number(latest.toFixed(2)),
-        changePercent: Number((((latest - previous) / previous) * 100).toFixed(2)),
+        value: Number(quote.value.toFixed(2)),
+        unit: item.unit,
+        changePercent: Number((((quote.value - quote.previous) / quote.previous) * 100).toFixed(2)),
+        quotedAt: quote.quotedAt,
       });
     } catch {
       // Keep partial market data instead of failing the whole widget.

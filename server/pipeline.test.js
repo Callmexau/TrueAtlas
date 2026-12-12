@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { classifySpontaneousAvatar, invokeProvider, processTextTurn, runLocalFallback, transcribeAudio } from './pipeline.js';
 import { executeTool, getActiveTimers, getStopwatchState, setUiNotifier } from './tools.js';
@@ -116,12 +118,46 @@ test('OpenAI transcription is available when Groq is not configured', async () =
   };
   try {
     const audio = Buffer.alloc(500, 1).toString('base64');
-    const transcript = await transcribeAudio(audio, 'audio/webm', { openAiApiKey: 'openai-test-key' });
+    const transcript = await transcribeAudio(audio, 'audio/webm', {
+      sttProvider: 'cloud',
+      openAiApiKey: 'openai-test-key',
+    });
     assert.equal(transcript, 'transcription test');
     assert.equal(request.url, 'https://api.openai.com/v1/audio/transcriptions');
     assert.equal(request.options.headers.Authorization, 'Bearer openai-test-key');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('local transcription fails closed instead of sending audio to a cloud provider', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalExecutable = process.env.ATLAS_WHISPER_CPP_PATH;
+  const originalModel = process.env.ATLAS_WHISPER_MODEL_PATH;
+  let fetchCalled = false;
+  process.env.ATLAS_WHISPER_CPP_PATH = path.join(os.tmpdir(), `missing-whisper-${Date.now()}.exe`);
+  process.env.ATLAS_WHISPER_MODEL_PATH = path.join(os.tmpdir(), `missing-model-${Date.now()}.bin`);
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error('Unexpected cloud request.');
+  };
+
+  try {
+    await assert.rejects(
+      () => transcribeAudio(
+        Buffer.alloc(500, 1).toString('base64'),
+        'audio/wav',
+        { sttProvider: 'local', groqApiKey: 'test-key' }
+      ),
+      /Reconnaissance locale indisponible/
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalExecutable === undefined) delete process.env.ATLAS_WHISPER_CPP_PATH;
+    else process.env.ATLAS_WHISPER_CPP_PATH = originalExecutable;
+    if (originalModel === undefined) delete process.env.ATLAS_WHISPER_MODEL_PATH;
+    else process.env.ATLAS_WHISPER_MODEL_PATH = originalModel;
   }
 });
 
@@ -150,10 +186,42 @@ test('Atlas explains its name in the local responder', async () => {
   assert.match(result.reply, /Assistant de Traitement Logique et d’Analyse Stratégique/);
 });
 
+test('local responder converts currencies and reports an indicative quote time', async () => {
+  const originalFetch = globalThis.fetch;
+  const quotedAt = 1_800_000_000;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      chart: {
+        result: [{
+          meta: { currency: 'JPY', regularMarketTime: quotedAt + 120 },
+          timestamp: [quotedAt - 300, quotedAt],
+          indicators: { quote: [{ close: [107, 108] }] },
+        }],
+      },
+    }),
+  });
+
+  try {
+    const result = await runLocalFallback('Convertis 10 CAD en JPY', {});
+    assert.equal(result.toolsUsed[0].name, 'convert_currency');
+    assert.equal(result.toolsUsed[0].result.convertedAmount, 1080);
+    assert.match(result.reply, /Cours indicatif Yahoo Finance/);
+    assert.match(result.reply, /10 CAD/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('local voice commands expose the tools and control the stopwatch', async () => {
   const opened = await runLocalFallback('Ouvre le panneau outils', {});
   assert.equal(opened.toolsUsed[0].name, 'show_tools');
   assert.equal(opened.toolsUsed[0].args.section, 'all');
+
+  const games = await runLocalFallback('Ouvre le menu des jeux', {});
+  assert.equal(games.toolsUsed[0].name, 'show_tools');
+  assert.equal(games.toolsUsed[0].args.section, 'games');
+  assert.match(games.reply, /menu des jeux/);
 
   const calculator = await runLocalFallback('Ouvre la calculatrice', {});
   assert.equal(calculator.toolsUsed[0].args.section, 'calculator');
@@ -268,6 +336,26 @@ test('local voice commands open the document composer', async () => {
   assert.equal(result.toolsUsed[0].result.localOnly, true);
 });
 
+test('local voice commands open and prefill the requested cognitive map mode', async () => {
+  const notifications = [];
+  setUiNotifier((message) => notifications.push(message));
+  try {
+    const mindMap = await runLocalFallback('Crée une carte mentale sur mon idée un coach de langues', {});
+    assert.equal(mindMap.toolsUsed[0].name, 'show_cognitive_map');
+    assert.deepEqual(mindMap.toolsUsed[0].args, { mode: 'mind', idea: 'un coach de langues' });
+
+    const strategyMap = await runLocalFallback('Ouvre une carte stratégique sur mon objectif lancer une boutique', {});
+    assert.deepEqual(strategyMap.toolsUsed[0].args, { mode: 'strategic', idea: 'lancer une boutique' });
+  } finally {
+    setUiNotifier(null);
+  }
+
+  assert.deepEqual(notifications, [
+    { type: 'show_cognitive_map', mode: 'mind', idea: 'un coach de langues', context: '' },
+    { type: 'show_cognitive_map', mode: 'strategic', idea: 'lancer une boutique', context: '' },
+  ]);
+});
+
 test('opening a PDF uses the media viewer instead of the document composer', async () => {
   const result = await runLocalFallback('Ouvre le document PDF', {});
 
@@ -349,6 +437,7 @@ test('transcribeAudio cascades to fallback STT provider if primary fails', async
   try {
     const audio = Buffer.alloc(500, 1).toString('base64');
     const transcript = await transcribeAudio(audio, 'audio/wav', {
+      sttProvider: 'cloud',
       groqApiKey: 'groq-test',
       openAiApiKey: 'openai-test',
     });
@@ -362,10 +451,14 @@ test('transcribeAudio cascades to fallback STT provider if primary fails', async
 test('getRuntimeCapabilities exposes routing booleans without secrets or key previews', () => {
   const runtime = getRuntimeCapabilities();
   assert.ok(['gemini-live', 'pipeline', 'browser'].includes(runtime.resolvedEngine));
+  assert.ok(['auto', 'local', 'cloud'].includes(runtime.sttProvider));
+  assert.equal(typeof runtime.localSttAvailable, 'boolean');
   assert.equal('geminiKeyPreview' in runtime, false);
   assert.equal('groqKeyPreview' in runtime, false);
   assert.equal('userName' in runtime, false);
   assert.equal('resendFromEmail' in runtime, false);
+  assert.equal('ATLAS_WHISPER_CPP_PATH' in runtime, false);
+  assert.equal('ATLAS_WHISPER_MODEL_PATH' in runtime, false);
 });
 
 test('show_holoform supports Magic Mirror face, walker avatar, and spontaneous topic classification', async () => {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { decryptSecret, encryptSecret, isEncryptedSecret } from './securityPrivacy.js';
+import { getLocalSpeechStatus } from './localSpeech.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -19,6 +20,7 @@ function ensureDataDir() {
 
 const DEFAULT_CONFIG = {
   engine: 'auto', // 'auto' | 'gemini-live' | 'pipeline' | 'browser'
+  sttProvider: process.env.ATLAS_STT_PROVIDER || 'auto', // 'auto' | 'local' | 'cloud'
   llmProvider: 'auto', // 'auto' | 'groq' | 'mistral' | 'gemini' | 'openrouter' | 'openai' | 'anthropic'
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiLiveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
@@ -68,6 +70,9 @@ export function loadConfig() {
     }
   }
   const merged = { ...DEFAULT_CONFIG, ...saved };
+  if (!['auto', 'local', 'cloud'].includes(merged.sttProvider)) {
+    merged.sttProvider = 'auto';
+  }
   for (const keyField of ENCRYPTED_KEY_FIELDS) {
     if (merged[keyField]) {
       merged[keyField] = decryptSecret(merged[keyField]);
@@ -106,6 +111,7 @@ export function saveConfig(patch) {
   const current = loadConfig();
   const allowedKeys = [
     'engine',
+    'sttProvider',
     'llmProvider',
     'geminiApiKey',
     'geminiLiveModel',
@@ -133,6 +139,9 @@ export function saveConfig(patch) {
 
   for (const key of allowedKeys) {
     if (patch[key] !== undefined) {
+      if (key === 'sttProvider' && !['auto', 'local', 'cloud'].includes(patch[key])) {
+        continue;
+      }
       // Avoid overwriting a real key with a masked placeholder or blank unless explicitly cleared
       if (key.endsWith('ApiKey') && typeof patch[key] === 'string' && patch[key].includes('•••')) {
         continue;
@@ -172,9 +181,13 @@ function maskKey(key) {
 
 export function getPublicConfig() {
   const cfg = loadConfig();
+  const localSpeech = getLocalSpeechStatus();
   return {
     serverVersion: '1.2.0',
     engine: cfg.engine,
+    sttProvider: cfg.sttProvider,
+    localSttAvailable: localSpeech.available,
+    localSttMessage: localSpeech.message,
     llmProvider: cfg.llmProvider,
     resolvedEngine: resolveEngine(cfg),
     hasGeminiKey: Boolean(cfg.geminiApiKey),
@@ -214,9 +227,13 @@ export function getPublicConfig() {
 
 export function getRuntimeCapabilities() {
   const cfg = loadConfig();
+  const localSpeech = getLocalSpeechStatus();
   return {
     serverVersion: '1.2.0',
     engine: cfg.engine,
+    sttProvider: cfg.sttProvider,
+    localSttAvailable: localSpeech.available,
+    localSttMessage: localSpeech.message,
     llmProvider: cfg.llmProvider,
     resolvedEngine: resolveEngine(cfg),
     hasGeminiKey: Boolean(cfg.geminiApiKey),

@@ -1,7 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { executeTool, getEvents, getTasks, setMachineActionApprovalHandler } from './tools.js';
+import { executeTool, getEvents, getTasks, setMachineActionApprovalHandler, setUiNotifier } from './tools.js';
+
+test('cognitive map tool opens the selected mode and bounds prefilled user text', async () => {
+  const notifications = [];
+  setUiNotifier((message) => notifications.push(message));
+  try {
+    const result = await executeTool('show_cognitive_map', {
+      mode: 'project',
+      idea: `  ${'A'.repeat(3100)}  `,
+      context: `  ${'B'.repeat(7100)}  `,
+    });
+
+    assert.deepEqual(result, { shown: true, mode: 'project', prefilled: true });
+    assert.deepEqual(notifications, [{
+      type: 'show_cognitive_map',
+      mode: 'project',
+      idea: 'A'.repeat(3000),
+      context: 'B'.repeat(7000),
+    }]);
+  } finally {
+    setUiNotifier(null);
+  }
+});
+
+test('show_tools opens the games menu section', async () => {
+  const notifications = [];
+  setUiNotifier((message) => notifications.push(message));
+  try {
+    const result = await executeTool('show_tools', { section: 'games' });
+    assert.deepEqual(result, { shown: true, section: 'games' });
+    assert.deepEqual(notifications, [{ type: 'show_tools', section: 'games' }]);
+  } finally {
+    setUiNotifier(null);
+  }
+});
 
 test('machine-control tools are denied unless the connected user approves them', async () => {
   const approvalRequests = [];

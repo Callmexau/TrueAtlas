@@ -18,7 +18,20 @@
       <p class="security-code-help">Saisissez votre code de sécurité. Configurez-le dans <code>ATLAS_SECURITY_CODE</code> du fichier <code>.env</code> (11 caractères minimum) si ce n’est pas encore fait.</p>
       <form class="security-code-form" id="securityCodeForm">
         <label for="securityCodeInput">Code de sécurité</label>
-        <input id="securityCodeInput" type="password" minlength="11" maxlength="128" autocomplete="current-password" required />
+        <div class="security-code-field">
+          <input id="securityCodeInput" type="password" minlength="11" maxlength="128" autocomplete="current-password" required />
+          <button class="btn-ghost btn-icon security-code-visibility" id="btnToggleSecurityCode" type="button"
+            aria-label="Afficher le code de sécurité" aria-pressed="false" title="Afficher le code">
+            <svg class="hud-icon icon-eye-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <svg class="hud-icon icon-eye-off" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+              <path d="m3 3 18 18" />
+            </svg>
+          </button>
+        </div>
         <p id="securityCodeStatus" role="status" aria-live="polite"></p>
         <div class="security-code-actions">
           <button class="btn-ghost" id="btnCancelSecurityCode" type="button">ANNULER</button>
@@ -36,7 +49,6 @@
       </div>
       <div>
         <h1>Atlas</h1>
-        <p class="subtitle">ASSISTANT DE TRAITEMENT LOGIQUE ET D'ANALYSE STRATÉGIQUE</p>
       </div>
     </div>
 
@@ -76,6 +88,21 @@
         <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="2" y="4" width="20" height="16" rx="2" />
           <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10" />
+        </svg>
+      </button>
+      <button class="btn-ghost btn-icon" id="btnMenu" type="button"
+        aria-label="Ouvrir le menu des outils et des jeux" title="Menu · outils et jeux">
+        <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <line x1="4" y1="6" x2="20" y2="6" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="18" x2="20" y2="18" />
+        </svg>
+      </button>
+      <button class="btn-ghost btn-icon" id="btnSettings" type="button"
+        aria-label="Ouvrir les paramètres" title="Paramètres et clés API">
+        <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2.5l1 .1.6 2.1c.7.2 1.3.4 1.9.8l2-.9 1.4 1.4-.9 2c.4.6.7 1.2.8 1.9l2.1.6v2l-2.1.6c-.2.7-.4 1.3-.8 1.9l.9 2-1.4 1.4-2-.9c-.6.4-1.2.7-1.9.8l-.6 2.1h-2l-.6-2.1c-.7-.2-1.3-.4-1.9-.8l-2 .9-1.4-1.4.9-2c-.4-.6-.7-1.2-.8-1.9L2.5 13v-2l2.1-.6c.2-.7.4-1.3.8-1.9l-.9-2 1.4-1.4 2 .9c.6-.4 1.2-.7 1.9-.8l.6-2.1z" />
         </svg>
       </button>
       <button class="btn-emergency-stop btn-icon" id="btnEmergencyStop" type="button"
@@ -391,7 +418,7 @@
         <div class="live-feed" id="worldLiveFeed" aria-live="polite">
           <div class="intel-empty">Connexion aux flux d’actualité…</div>
         </div>
-        <div class="scout-footnote" id="worldLiveStatus">Analyse automatique · actualisation toutes les 5 minutes</div>
+        <div class="scout-footnote sr-only" id="worldLiveStatus">Analyse automatique · actualisation toutes les 5 minutes</div>
       </section>
 
       <section class="hud-panel world-scout-panel">
@@ -405,7 +432,7 @@
         <div class="scout-list" id="worldScoutList" aria-live="polite">
           <div class="intel-empty">Scan mondial en cours…</div>
         </div>
-        <div class="scout-footnote" id="worldScoutStatus">Analyse des sources publiques · actualisation toutes les 15 minutes</div>
+        <div class="scout-footnote sr-only" id="worldScoutStatus">Analyse des sources publiques · actualisation toutes les 15 minutes</div>
       </section>
 
     </aside>
@@ -460,17 +487,98 @@
     </section>
   </div>
 
+  <div class="modal-backdrop hidden" id="cognitiveMapModal">
+    <section class="modal cognitive-map-modal" role="dialog" aria-modal="true" aria-labelledby="cognitiveMapTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="cognitiveMapTitle">CARTOGRAPHIE COGNITIVE</h2>
+          <p class="hint">Transforme une idée en carte visuelle, puis explore les connexions et pistes proposées par Atlas.</p>
+        </div>
+        <button class="btn-close" id="btnCloseCognitiveMap" type="button" aria-label="Fermer">✕</button>
+      </header>
+      <div class="cognitive-map-content">
+        <form id="cognitiveMapForm" class="cognitive-map-form">
+          <div class="cognitive-map-modes" role="tablist" aria-label="Type de cartographie">
+            <button type="button" class="cognitive-map-mode active" role="tab" aria-selected="true" data-map-mode="mind">01 · Idée</button>
+            <button type="button" class="cognitive-map-mode" role="tab" aria-selected="false" data-map-mode="knowledge">02 · Connaissances</button>
+            <button type="button" class="cognitive-map-mode" role="tab" aria-selected="false" data-map-mode="strategic">03 · Stratégie</button>
+            <button type="button" class="cognitive-map-mode" role="tab" aria-selected="false" data-map-mode="project">04 · Projet</button>
+          </div>
+          <label for="cognitiveMapIdea" id="cognitiveMapIdeaLabel">Quelle idée veux-tu explorer ?</label>
+          <textarea id="cognitiveMapIdea" maxlength="3000" rows="2" required
+            placeholder="Ex. Créer un service de livraison locale pour les commerces de Brazzaville…"></textarea>
+          <label for="cognitiveMapContext" id="cognitiveMapContextLabel">Contexte complémentaire <span>(facultatif)</span></label>
+          <textarea id="cognitiveMapContext" maxlength="7000" rows="2"
+            placeholder="Ajoute des faits, personnes, projets, événements, modules, tâches ou contraintes à relier…"></textarea>
+          <div class="cognitive-map-local-context hidden" id="cognitiveMapLocalContextOption">
+            <label>
+              <input id="cognitiveMapIncludeAtlasContext" type="checkbox" />
+              Inclure les mémoires, tâches et événements enregistrés dans Atlas
+            </label>
+            <p>En cochant cette option, ces données locales seront ajoutées au contexte envoyé au fournisseur IA configuré.</p>
+          </div>
+          <p class="cognitive-map-privacy">
+            Le contexte saisi n’est pas enregistré par Atlas. Il sera envoyé au fournisseur IA configuré; sans API cloud, Atlas essaiera Ollama local.
+            Pour un projet, colle toi-même les éléments à analyser : Atlas ne lit pas tes fichiers automatiquement.
+          </p>
+          <div class="cognitive-map-submit">
+            <span id="cognitiveMapStatus" role="status" aria-live="polite">Choisis un mode, décris ton sujet et lance l’analyse.</span>
+            <button class="btn-primary" id="btnGenerateCognitiveMap" type="submit">Analyser et cartographier</button>
+          </div>
+        </form>
+        <section class="cognitive-map-output hidden" id="cognitiveMapOutput" aria-live="polite">
+          <header class="cognitive-map-summary">
+            <div>
+              <h3 id="cognitiveMapResultTitle"></h3>
+              <p id="cognitiveMapSummary"></p>
+            </div>
+            <span id="cognitiveMapModel" class="panel-code"></span>
+          </header>
+          <div class="cognitive-map-workbench">
+            <div class="cognitive-map-visual">
+              <div class="cognitive-map-toolbar" aria-label="Contrôles de la carte">
+                <button type="button" class="btn-ghost compact" id="btnMapZoomOut" aria-label="Réduire la carte">−</button>
+                <button type="button" class="btn-ghost compact" id="btnMapZoomReset">Ajuster</button>
+                <button type="button" class="btn-ghost compact" id="btnMapZoomIn" aria-label="Agrandir la carte">+</button>
+              </div>
+              <div class="cognitive-map-canvas" id="cognitiveMapCanvas">
+                <svg id="cognitiveMapSvg" role="img" aria-label="Carte cognitive interactive"></svg>
+              </div>
+            </div>
+            <aside class="cognitive-map-insights">
+              <section class="cognitive-map-node-detail" aria-live="polite">
+                <span class="panel-code">ÉLÉMENT SÉLECTIONNÉ</span>
+                <h4 id="cognitiveMapNodeTitle">Sélectionne un nœud</h4>
+                <p id="cognitiveMapNodeDescription">Clique sur un élément de la carte pour en afficher le détail.</p>
+              </section>
+              <section>
+                <h4>PISTES À EXPLORER</h4>
+                <ol id="cognitiveMapRecommendations"></ol>
+              </section>
+              <section id="cognitiveMapQuestionsSection" class="hidden">
+                <h4>QUESTIONS À CLARIFIER</h4>
+                <ul id="cognitiveMapQuestions"></ul>
+              </section>
+            </aside>
+          </div>
+        </section>
+      </div>
+    </section>
+  </div>
+
   <div class="modal-backdrop hidden" id="toolsModal">
     <section class="modal tools-modal" role="dialog" aria-modal="true" aria-labelledby="toolsModalTitle">
       <header class="modal-header">
         <div>
-          <h2 id="toolsModalTitle">OUTILS ATLAS</h2>
-          <p class="hint" id="toolsModalHint">Minuteur · chronomètre · calculatrice · enregistreur · dé · pile ou face</p>
+          <h2 id="toolsModalTitle">MENU ATLAS</h2>
+          <p class="hint" id="toolsModalHint">Accès direct aux outils, modules et jeux</p>
         </div>
         <button class="btn-close" id="btnCloseTools" type="button" aria-label="Fermer">✕</button>
       </header>
 
+      <p class="tool-status menu-status" id="toolsMenuStatus" role="status" aria-live="polite"></p>
       <div class="tools-grid">
+        <h3 class="tool-group-heading" data-menu-group="tools">OUTILS & MODULES</h3>
         <section class="tool-card" data-tool-section="timer" aria-labelledby="timerTitle">
           <h3 id="timerTitle">MINUTEUR</h3>
           <div class="timer-hero" aria-live="polite">
@@ -539,7 +647,16 @@
             <button type="button" class="btn-ghost" id="btnOpenDocuments">Créer un document</button>
           </div>
         </section>
-
+        <section class="tool-card" data-tool-section="code" aria-labelledby="codeToolsTitle">
+          <h3 id="codeToolsTitle">ATELIER DE CODE</h3>
+          <p class="hint">Analyse et modifications ciblées du workspace avec le modèle local.</p>
+          <button type="button" class="btn-ghost" id="btnCode">Ouvrir l’atelier</button>
+        </section>
+        <section class="tool-card" data-tool-section="cognitive-map" aria-labelledby="cognitiveMapToolsTitle">
+          <h3 id="cognitiveMapToolsTitle">CARTOGRAPHIE COGNITIVE</h3>
+          <p class="hint">Cartes mentales, connaissances, stratégies et projets.</p>
+          <button type="button" class="btn-ghost" id="btnCognitiveMap">Ouvrir la cartographie</button>
+        </section>
         <section class="tool-card randomizer-card" data-tool-section="dice" aria-labelledby="diceTitle">
           <h3 id="diceTitle">DÉ À 6 FACES</h3>
           <div class="dice-stage" aria-hidden="true">
@@ -632,6 +749,37 @@
           <output class="randomizer-result" id="coinResult" aria-live="polite">—</output>
           <p class="tool-status" id="coinStatus" role="status" aria-live="polite">Prête à lancer.</p>
           <button type="button" class="btn-primary" id="btnFlipCoin">LANCER LA PIÈCE</button>
+        </section>
+        <h3 class="tool-group-heading" data-menu-group="games">JEUX ATLAS</h3>
+        <section class="tool-card menu-game-card" data-tool-section="games" aria-labelledby="menuChessTitle">
+          <h3 id="menuChessTitle">ÉCHECS</h3>
+          <p class="hint">Affrontez Atlas sur un échiquier.</p>
+          <button type="button" class="btn-ghost" data-open-game="chess">Ouvrir les échecs</button>
+        </section>
+        <section class="tool-card menu-game-card" data-tool-section="games" aria-labelledby="menuCheckersTitle">
+          <h3 id="menuCheckersTitle">DAMES INTERNATIONALES</h3>
+          <p class="hint">Prises obligatoires et dames volantes.</p>
+          <button type="button" class="btn-ghost" data-open-game="checkers">Ouvrir les dames</button>
+        </section>
+        <section class="tool-card menu-game-card" data-tool-section="games" aria-labelledby="menuTicTacToeTitle">
+          <h3 id="menuTicTacToeTitle">MORPION</h3>
+          <p class="hint">Une partie rapide contre Atlas.</p>
+          <button type="button" class="btn-ghost" data-open-game="tic-tac-toe">Ouvrir le morpion</button>
+        </section>
+        <section class="tool-card menu-game-card" data-tool-section="games" aria-labelledby="menuConnectFourTitle">
+          <h3 id="menuConnectFourTitle">PUISSANCE 4</h3>
+          <p class="hint">Alignez quatre jetons avant Atlas.</p>
+          <button type="button" class="btn-ghost" data-open-game="connect-four">Ouvrir Puissance 4</button>
+        </section>
+        <section class="tool-card menu-game-card" data-tool-section="games" aria-labelledby="menuBattleshipTitle">
+          <h3 id="menuBattleshipTitle">BATAILLE NAVALE</h3>
+          <p class="hint">Trouvez la flotte adverse.</p>
+          <button type="button" class="btn-ghost" data-open-game="battleship">Ouvrir la bataille navale</button>
+        </section>
+        <section class="tool-card menu-game-card" data-tool-section="games" aria-labelledby="menuMinesweeperTitle">
+          <h3 id="menuMinesweeperTitle">DÉMINEUR</h3>
+          <p class="hint">Révélez les cases en évitant les mines.</p>
+          <button type="button" class="btn-ghost" data-open-game="minesweeper">Ouvrir le démineur</button>
         </section>
       </div>
       <p class="tool-window-note" id="toolsAutoCloseNote">Fermeture automatique après 5 minutes sans interaction.</p>
@@ -739,6 +887,16 @@
               <option value="pipeline">Pipeline Hybride — Whisper + LLM + Voix Edge Neural</option>
               <option value="browser">Navigateur Pur — Web Speech API (0 clé requise)</option>
             </select>
+          </label>
+          <label>
+            <span>Reconnaissance vocale</span>
+            <select id="cfgSttProvider">
+              <option value="auto">Automatique — locale si disponible, sinon cloud</option>
+              <option value="local">Locale uniquement — whisper.cpp, sans envoi audio cloud</option>
+              <option value="cloud">Services cloud uniquement</option>
+            </select>
+            <small>En mode local, le texte transcrit peut encore être envoyé au fournisseur IA configuré. En veille, la détection locale ne filtre pas le mot-clé Atlas.</small>
+            <small id="cfgSttStatus" role="status"></small>
           </label>
           <label>
             <span>Microphone d'entrée</span>

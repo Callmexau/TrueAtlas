@@ -108,6 +108,7 @@ const els = {
   securityCodeModal: document.getElementById('securityCodeModal'),
   securityCodeForm: document.getElementById('securityCodeForm'),
   securityCodeInput: document.getElementById('securityCodeInput'),
+  btnToggleSecurityCode: document.getElementById('btnToggleSecurityCode'),
   securityCodeStatus: document.getElementById('securityCodeStatus'),
   btnCancelSecurityCode: document.getElementById('btnCancelSecurityCode'),
   machineActionModal: document.getElementById('machineActionModal'),
@@ -160,6 +161,33 @@ const els = {
   excelEditor: document.getElementById('excelEditor'),
   documentsStatus: document.getElementById('documentsStatus'),
   btnGenerateDocumentDraft: document.getElementById('btnGenerateDocumentDraft'),
+  btnCognitiveMap: document.getElementById('btnCognitiveMap'),
+  cognitiveMapModal: document.getElementById('cognitiveMapModal'),
+  btnCloseCognitiveMap: document.getElementById('btnCloseCognitiveMap'),
+  cognitiveMapForm: document.getElementById('cognitiveMapForm'),
+  cognitiveMapModes: document.querySelectorAll('.cognitive-map-mode'),
+  cognitiveMapIdeaLabel: document.getElementById('cognitiveMapIdeaLabel'),
+  cognitiveMapIdea: document.getElementById('cognitiveMapIdea'),
+  cognitiveMapContextLabel: document.getElementById('cognitiveMapContextLabel'),
+  cognitiveMapContext: document.getElementById('cognitiveMapContext'),
+  cognitiveMapLocalContextOption: document.getElementById('cognitiveMapLocalContextOption'),
+  cognitiveMapIncludeAtlasContext: document.getElementById('cognitiveMapIncludeAtlasContext'),
+  cognitiveMapStatus: document.getElementById('cognitiveMapStatus'),
+  btnGenerateCognitiveMap: document.getElementById('btnGenerateCognitiveMap'),
+  cognitiveMapOutput: document.getElementById('cognitiveMapOutput'),
+  cognitiveMapResultTitle: document.getElementById('cognitiveMapResultTitle'),
+  cognitiveMapSummary: document.getElementById('cognitiveMapSummary'),
+  cognitiveMapModel: document.getElementById('cognitiveMapModel'),
+  cognitiveMapCanvas: document.getElementById('cognitiveMapCanvas'),
+  cognitiveMapSvg: document.getElementById('cognitiveMapSvg'),
+  cognitiveMapNodeTitle: document.getElementById('cognitiveMapNodeTitle'),
+  cognitiveMapNodeDescription: document.getElementById('cognitiveMapNodeDescription'),
+  cognitiveMapRecommendations: document.getElementById('cognitiveMapRecommendations'),
+  cognitiveMapQuestionsSection: document.getElementById('cognitiveMapQuestionsSection'),
+  cognitiveMapQuestions: document.getElementById('cognitiveMapQuestions'),
+  btnMapZoomOut: document.getElementById('btnMapZoomOut'),
+  btnMapZoomReset: document.getElementById('btnMapZoomReset'),
+  btnMapZoomIn: document.getElementById('btnMapZoomIn'),
   standbyStatus: document.getElementById('standbyStatus'),
   btnMuteOut: document.getElementById('btnMuteOut'),
   btnHandsFree: document.getElementById('btnHandsFree'),
@@ -172,10 +200,11 @@ const els = {
   btnExitTextChat: document.getElementById('btnExitTextChat'),
   btnClearTextChat: document.getElementById('btnClearTextChat'),
   muteOutLabel: document.getElementById('muteOutLabel'),
-  btnTools: document.getElementById('btnTools'),
+  btnMenu: document.getElementById('btnMenu'),
   toolsModal: document.getElementById('toolsModal'),
   toolsModalTitle: document.getElementById('toolsModalTitle'),
   toolsModalHint: document.getElementById('toolsModalHint'),
+  toolsMenuStatus: document.getElementById('toolsMenuStatus'),
   timerHeroDisplay: document.getElementById('timerHeroDisplay'),
   timerHeroCaption: document.getElementById('timerHeroCaption'),
   btnCloseTools: document.getElementById('btnCloseTools'),
@@ -255,6 +284,8 @@ const els = {
   cfgUserName: document.getElementById('cfgUserName'),
   cfgCity: document.getElementById('cfgCity'),
   cfgEngine: document.getElementById('cfgEngine'),
+  cfgSttProvider: document.getElementById('cfgSttProvider'),
+  cfgSttStatus: document.getElementById('cfgSttStatus'),
   cfgMicId: document.getElementById('cfgMicId'),
   cfgLlmProvider: document.getElementById('cfgLlmProvider'),
   cfgGeminiKey: document.getElementById('cfgGeminiKey'),
@@ -289,6 +320,7 @@ function dashboardModalIsOpen() {
     els.securityCodeModal,
     els.toolsModal,
     els.documentsModal,
+    els.cognitiveMapModal,
     els.machineActionModal,
   ]
     .some((modal) => modal && !modal.classList.contains('hidden'));
@@ -844,6 +876,12 @@ async function loadConfig() {
   els.cfgUserName.value = state.config.userName || '';
   els.cfgCity.value = state.config.city || 'Brazzaville';
   els.cfgEngine.value = state.config.engine || 'auto';
+  if (els.cfgSttProvider) els.cfgSttProvider.value = state.config.sttProvider || 'auto';
+  if (els.cfgSttStatus) {
+    els.cfgSttStatus.textContent = state.config.localSttAvailable
+      ? 'whisper.cpp et son modèle sont prêts sur cette machine.'
+      : `Reconnaissance locale non prête : ${state.config.localSttMessage || 'configurez whisper.cpp dans .env'}`;
+  }
   if (els.cfgLlmProvider) els.cfgLlmProvider.value = state.config.llmProvider || 'auto';
   els.cfgGeminiKey.value = state.config.geminiKeyPreview || '';
   els.cfgGeminiLiveModel.value = state.config.geminiLiveModel || 'gemini-4-live';
@@ -1050,14 +1088,22 @@ async function refreshWorldScout() {
       const label = document.createElement('span');
       label.textContent = quote.label;
       const value = document.createElement('strong');
-      value.textContent = `${quote.changePercent >= 0 ? '+' : ''}${quote.changePercent}%`;
+      value.className = 'scout-quote-value';
+      value.textContent = `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(quote.value)} ${quote.unit || ''}`.trim();
+      const change = document.createElement('span');
+      change.className = 'scout-quote-change';
+      change.textContent = `${quote.changePercent >= 0 ? '+' : ''}${quote.changePercent}%`;
       const meter = document.createElement('div');
       meter.className = 'scout-quote-meter';
       meter.setAttribute('aria-label', `Variation ${quote.changePercent}%`);
       const bar = document.createElement('span');
       bar.style.setProperty('--quote-scale', String(Math.max(0.08, Math.min(1, Math.abs(quote.changePercent) / 1.5))));
       meter.appendChild(bar);
-      card.append(label, value, meter);
+      const quotedAt = quote.quotedAt ? new Date(quote.quotedAt) : null;
+      card.title = quotedAt && Number.isFinite(quotedAt.getTime())
+        ? `Cours indicatif Yahoo Finance · dernière cotation ${quotedAt.toLocaleString('fr-FR')}`
+        : 'Cours indicatif Yahoo Finance';
+      card.append(label, value, change, meter);
       els.worldScoutQuotes.appendChild(card);
     }
 
@@ -1128,7 +1174,7 @@ async function refreshWorldScout() {
       timeZone: DEFAULT_TIME_ZONE,
     });
     const warningText = sourceWarnings.length ? ` · ${sourceWarnings.length} flux partiel(s)` : '';
-    els.worldScoutStatus.textContent = `Veille automatique · vérifiée à ${updated}${warningText} · données à confirmer à la source`;
+    els.worldScoutStatus.textContent = `Veille automatique · vérifiée à ${updated}${warningText} · cours indicatifs Yahoo Finance, retard ou clôture possible`;
     worldScoutHasData = true;
   } catch (error) {
     if (!worldScoutHasData) {
@@ -1414,6 +1460,11 @@ function connectEventsSocket() {
         if (status) status.textContent = msg.status || '';
       } else if (msg.type === 'show_documents') {
         openDocumentsModal();
+      } else if (msg.type === 'show_cognitive_map') {
+        openCognitiveMap();
+        setCognitiveMapMode(COGNITIVE_MAP_MODE_CONTENT[msg.mode] ? msg.mode : 'mind');
+        els.cognitiveMapIdea.value = typeof msg.idea === 'string' ? msg.idea : '';
+        els.cognitiveMapContext.value = typeof msg.context === 'string' ? msg.context : '';
       } else if (msg.type === 'show_holoform') {
         const nextMode = ['abstract', 'planet', 'face', 'walker'].includes(msg.mode) ? msg.mode : 'abstract';
         showHoloformStage(nextMode, {
@@ -1787,6 +1838,11 @@ function speechRecognitionConstructor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition;
 }
 
+function usesLocalSpeechRecognition() {
+  return state.config?.sttProvider === 'local'
+    || (state.config?.sttProvider === 'auto' && state.config?.localSttAvailable);
+}
+
 function updateHandsFreeButton() {
   if (!els.btnHandsFree) return;
   const label = els.btnHandsFree.querySelector('.hands-free-label');
@@ -2060,12 +2116,25 @@ async function startWakeCapture() {
 
   state.wakeCaptureStarting = true;
   try {
+    if (state.config?.sttProvider === 'local' && !state.config.localSttAvailable) {
+      stopWakeRecognition();
+      stopStandbyAudioMonitor();
+      state.wakeSpeechAvailable = false;
+      setHandsFreeDetail(`Reconnaissance locale indisponible : ${state.config.localSttMessage || 'configurez whisper.cpp dans .env'}`);
+      return;
+    }
     void startStandbyAudioMonitor();
-    if (speechRecognitionConstructor() && !state.wakeRecognition) {
+    if (usesLocalSpeechRecognition()) {
+      stopWakeRecognition();
+      state.wakeSpeechAvailable = false;
+      setHandsFreeDetail('Veille locale active — une voix réveille Atlas; le mot-clé vocal n’est pas filtré.');
+    } else if (speechRecognitionConstructor() && !state.wakeRecognition) {
       state.wakeSpeechAvailable = true;
       startWakeRecognition();
     }
-    setHandsFreeDetail('Veille active — parlez ou dites « Atlas » pour activer.');
+    if (!usesLocalSpeechRecognition()) {
+      setHandsFreeDetail('Veille active — parlez ou dites « Atlas » pour activer.');
+    }
   } catch (error) {
     disableHandsFree(`Accès au microphone impossible : ${error.message}`);
   } finally {
@@ -2416,8 +2485,8 @@ async function handleRecordedUtterance(int16Chunks) {
       }
     }
 
-  } catch {
-    appendMessage('system', 'Le traitement vocal a échoué. Vérifiez votre connexion ou les réglages avancés, puis réessayez.');
+  } catch (error) {
+    appendMessage('system', `Le traitement vocal a échoué : ${error.message}`);
   }
 
   if (state.sessionActive && CONTINUOUS_LISTENING) {
@@ -2537,7 +2606,14 @@ async function startVoiceSession(options = {}) {
   const cfg = state.config;
   const engine = cfg?.resolvedEngine || 'browser';
 
-  if (engine === 'gemini-live') {
+  if (cfg?.sttProvider === 'local' && !cfg.localSttAvailable) {
+    state.wakeStarting = false;
+    appendMessage('system', `La reconnaissance locale n’est pas prête : ${cfg.localSttMessage || 'configurez whisper.cpp dans .env'}`);
+    setMode('idle', 'Configurez whisper.cpp puis redémarrez Atlas.');
+    if (state.handsFreeEnabled) await startWakeCapture();
+  } else if (usesLocalSpeechRecognition()) {
+    await startPipelineVadSession({ initialText });
+  } else if (engine === 'gemini-live') {
     await startGeminiLiveSession({ initialText });
   } else if (engine === 'pipeline' && (cfg?.hasGroqKey || cfg?.hasGeminiKey || cfg?.hasOpenAiKey)) {
     await startPipelineVadSession({ initialText });
@@ -2958,6 +3034,342 @@ function openDocumentsModal() {
 function closeDocumentsModal() {
   els.documentsModal.classList.add('hidden');
   scheduleDashboardStandby();
+}
+
+const COGNITIVE_MAP_MODE_CONTENT = {
+  mind: {
+    ideaLabel: 'Quelle idée veux-tu explorer ?',
+    ideaPlaceholder: 'Ex. Créer un service de livraison locale pour les commerces de Brazzaville…',
+    contextLabel: 'Contexte complémentaire (facultatif)',
+    contextPlaceholder: 'Ajoute des thèmes, contraintes ou éléments déjà envisagés…',
+  },
+  knowledge: {
+    ideaLabel: 'Quel sujet ou ensemble de connaissances relier ?',
+    ideaPlaceholder: 'Ex. Relier mon projet de boutique, ses partenaires et les événements à venir…',
+    contextLabel: 'Faits, personnes, projets et événements à relier (facultatif)',
+    contextPlaceholder: 'Colle les informations utiles ou les faits mémorisés que tu veux faire apparaître…',
+  },
+  strategic: {
+    ideaLabel: 'Quel objectif ou quelle décision analyser ?',
+    ideaPlaceholder: 'Ex. Lancer une activité rentable à Brazzaville dans les six prochains mois…',
+    contextLabel: 'Ressources, contraintes et contexte (facultatif)',
+    contextPlaceholder: 'Budget, délai, compétences, obstacles connus, opportunités ou critères de réussite…',
+  },
+  project: {
+    ideaLabel: 'Quel projet veux-tu cartographier ?',
+    ideaPlaceholder: 'Ex. Atlas : architecture, modules, tâches prioritaires et avancement…',
+    contextLabel: 'Architecture, modules, dépendances et tâches (facultatif)',
+    contextPlaceholder: 'Colle une description du projet, un README, une arborescence ou un état des tâches…',
+  },
+};
+
+const COGNITIVE_NODE_TYPE_LABELS = {
+  root: 'Sujet',
+  theme: 'Thème',
+  detail: 'Détail',
+  person: 'Personne',
+  project: 'Projet',
+  event: 'Événement',
+  knowledge: 'Connaissance',
+  obstacle: 'Obstacle',
+  opportunity: 'Opportunité',
+  scenario: 'Scénario',
+  action: 'Action',
+  module: 'Module',
+  task: 'Tâche',
+  milestone: 'Jalon',
+  risk: 'Risque',
+  decision: 'Décision',
+  question: 'Question',
+};
+
+const COGNITIVE_MAP_SVG_NS = 'http://www.w3.org/2000/svg';
+let cognitiveMapMode = 'mind';
+let cognitiveMapZoom = 1;
+let cognitiveMapDimensions = null;
+
+function setCognitiveMapMode(mode) {
+  const content = COGNITIVE_MAP_MODE_CONTENT[mode];
+  if (!content) return;
+  cognitiveMapMode = mode;
+  for (const button of els.cognitiveMapModes) {
+    const active = button.dataset.mapMode === mode;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+  els.cognitiveMapIdeaLabel.textContent = content.ideaLabel;
+  els.cognitiveMapIdea.placeholder = content.ideaPlaceholder;
+  els.cognitiveMapContextLabel.textContent = content.contextLabel;
+  els.cognitiveMapContext.placeholder = content.contextPlaceholder;
+  const isKnowledgeMap = mode === 'knowledge';
+  els.cognitiveMapLocalContextOption.classList.toggle('hidden', !isKnowledgeMap);
+  if (!isKnowledgeMap) els.cognitiveMapIncludeAtlasContext.checked = false;
+}
+
+function openCognitiveMap() {
+  els.cognitiveMapModal.classList.remove('hidden');
+  els.cognitiveMapIdea.focus();
+}
+
+function closeCognitiveMap() {
+  els.cognitiveMapModal.classList.add('hidden');
+  scheduleDashboardStandby();
+}
+
+function createCognitiveSvgElement(tag, attributes = {}) {
+  const element = document.createElementNS(COGNITIVE_MAP_SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    element.setAttribute(name, String(value));
+  }
+  return element;
+}
+
+function wrapCognitiveNodeLabel(label, maxLength = 21) {
+  const words = String(label).split(/\s+/);
+  const lines = [];
+  let current = '';
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (next.length > maxLength && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = next;
+    }
+  }
+  if (current) lines.push(current);
+  if (lines.length > 2) {
+    lines.length = 2;
+    lines[1] = `${lines[1].slice(0, maxLength - 1)}…`;
+  }
+  return lines;
+}
+
+function showCognitiveMapNode(node, group) {
+  els.cognitiveMapSvg.querySelectorAll('.cognitive-map-node.selected')
+    .forEach((item) => item.classList.remove('selected'));
+  group.classList.add('selected');
+  els.cognitiveMapNodeTitle.textContent = node.label;
+  els.cognitiveMapNodeDescription.textContent = node.description || 'Aucun détail supplémentaire.';
+}
+
+function renderCognitiveMap(map) {
+  const nodes = map.nodes;
+  const root = nodes[0];
+  const levelById = new Map([[root.id, 0]]);
+  for (let pass = 0; pass < nodes.length; pass += 1) {
+    let changed = false;
+    for (const link of map.links) {
+      const sourceLevel = levelById.get(link.source);
+      if (sourceLevel !== undefined && !levelById.has(link.target)) {
+        levelById.set(link.target, Math.min(4, sourceLevel + 1));
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  for (const node of nodes) {
+    if (!levelById.has(node.id)) levelById.set(node.id, 1);
+  }
+
+  const levels = new Map();
+  for (const node of nodes) {
+    const level = levelById.get(node.id);
+    if (!levels.has(level)) levels.set(level, []);
+    levels.get(level).push(node);
+  }
+  const maxLevel = Math.max(...levels.keys());
+  const maxRows = Math.max(...[...levels.values()].map((items) => items.length));
+  const nodeWidth = 176;
+  const nodeHeight = 82;
+  const columnGap = 54;
+  const width = 64 + (maxLevel + 1) * (nodeWidth + columnGap);
+  const height = Math.max(500, 70 + maxRows * 126);
+  const positions = new Map();
+
+  for (const [level, items] of levels) {
+    const span = height - nodeHeight - 80;
+    items.forEach((node, index) => {
+      const y = items.length === 1
+        ? (height - nodeHeight) / 2
+        : 40 + index * (span / (items.length - 1));
+      positions.set(node.id, {
+        x: 32 + level * (nodeWidth + columnGap),
+        y,
+      });
+    });
+  }
+
+  const svg = els.cognitiveMapSvg;
+  svg.replaceChildren();
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('width', width);
+  svg.setAttribute('height', height);
+  const defs = createCognitiveSvgElement('defs');
+  const marker = createCognitiveSvgElement('marker', {
+    id: 'cognitive-map-arrow',
+    viewBox: '0 0 10 10',
+    refX: '8',
+    refY: '5',
+    markerWidth: '6',
+    markerHeight: '6',
+    orient: 'auto-start-reverse',
+  });
+  marker.appendChild(createCognitiveSvgElement('path', { d: 'M 0 0 L 10 5 L 0 10 z' }));
+  defs.appendChild(marker);
+  svg.appendChild(defs);
+
+  const linksGroup = createCognitiveSvgElement('g', { class: 'cognitive-map-links' });
+  for (const link of map.links) {
+    const source = positions.get(link.source);
+    const target = positions.get(link.target);
+    const sourceIsLeft = source.x <= target.x;
+    const x1 = source.x + (sourceIsLeft ? nodeWidth : 0);
+    const x2 = target.x + (sourceIsLeft ? 0 : nodeWidth);
+    const y1 = source.y + nodeHeight / 2;
+    const y2 = target.y + nodeHeight / 2;
+    const middle = (x1 + x2) / 2;
+    linksGroup.appendChild(createCognitiveSvgElement('path', {
+      d: `M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`,
+      class: `cognitive-map-link cognitive-map-link-${link.kind}`,
+      'marker-end': 'url(#cognitive-map-arrow)',
+    }));
+    const linkLabel = createCognitiveSvgElement('text', {
+      x: middle,
+      y: (y1 + y2) / 2 - 5,
+      class: 'cognitive-map-link-label',
+      'text-anchor': 'middle',
+    });
+    linkLabel.textContent = link.label;
+    linksGroup.appendChild(linkLabel);
+  }
+  svg.appendChild(linksGroup);
+
+  const nodesGroup = createCognitiveSvgElement('g', { class: 'cognitive-map-nodes' });
+  for (const node of nodes) {
+    const position = positions.get(node.id);
+    const group = createCognitiveSvgElement('g', {
+      class: 'cognitive-map-node',
+      transform: `translate(${position.x} ${position.y})`,
+      tabindex: '0',
+      role: 'button',
+      'aria-label': `${COGNITIVE_NODE_TYPE_LABELS[node.type]} : ${node.label}`,
+      'data-node-type': node.type,
+    });
+    group.appendChild(createCognitiveSvgElement('rect', {
+      width: nodeWidth,
+      height: nodeHeight,
+      rx: 12,
+    }));
+    const typeLabel = createCognitiveSvgElement('text', {
+      x: 12,
+      y: 19,
+      class: 'cognitive-map-node-type',
+    });
+    typeLabel.textContent = COGNITIVE_NODE_TYPE_LABELS[node.type];
+    group.appendChild(typeLabel);
+
+    const nodeLabel = createCognitiveSvgElement('text', {
+      x: 12,
+      y: 42,
+      class: 'cognitive-map-node-label',
+    });
+    for (const [index, line] of wrapCognitiveNodeLabel(node.label).entries()) {
+      const span = createCognitiveSvgElement('tspan', {
+        x: 12,
+        dy: index === 0 ? 0 : 17,
+      });
+      span.textContent = line;
+      nodeLabel.appendChild(span);
+    }
+    group.appendChild(nodeLabel);
+    const title = createCognitiveSvgElement('title');
+    title.textContent = `${node.label}${node.description ? ` — ${node.description}` : ''}`;
+    group.appendChild(title);
+    group.addEventListener('click', () => showCognitiveMapNode(node, group));
+    group.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        showCognitiveMapNode(node, group);
+      }
+    });
+    nodesGroup.appendChild(group);
+  }
+  svg.appendChild(nodesGroup);
+
+  els.cognitiveMapResultTitle.textContent = map.title;
+  els.cognitiveMapSummary.textContent = map.summary;
+  els.cognitiveMapModel.textContent = `${map.localOnly ? 'LOCAL' : map.provider.toUpperCase()} · ${map.model}`;
+  els.cognitiveMapRecommendations.replaceChildren();
+  for (const recommendation of map.recommendations) {
+    const item = document.createElement('li');
+    item.textContent = recommendation;
+    els.cognitiveMapRecommendations.appendChild(item);
+  }
+  els.cognitiveMapQuestions.replaceChildren();
+  for (const question of map.questions) {
+    const item = document.createElement('li');
+    item.textContent = question;
+    els.cognitiveMapQuestions.appendChild(item);
+  }
+  els.cognitiveMapQuestionsSection.classList.toggle('hidden', map.questions.length === 0);
+  els.cognitiveMapOutput.classList.remove('hidden');
+  els.cognitiveMapNodeTitle.textContent = root.label;
+  els.cognitiveMapNodeDescription.textContent = root.description || map.summary;
+  nodesGroup.querySelector('.cognitive-map-node')?.classList.add('selected');
+  cognitiveMapDimensions = { width, height };
+  cognitiveMapZoom = 1;
+  updateCognitiveMapZoom();
+}
+
+function updateCognitiveMapZoom() {
+  if (!cognitiveMapDimensions) return;
+  els.cognitiveMapSvg.style.width = `${Math.round(cognitiveMapDimensions.width * cognitiveMapZoom)}px`;
+  els.cognitiveMapSvg.style.height = `${Math.round(cognitiveMapDimensions.height * cognitiveMapZoom)}px`;
+}
+
+function zoomCognitiveMap(delta) {
+  cognitiveMapZoom = Math.max(0.55, Math.min(1.6, cognitiveMapZoom + delta));
+  updateCognitiveMapZoom();
+}
+
+function fitCognitiveMap() {
+  if (!cognitiveMapDimensions) return;
+  const availableWidth = Math.max(320, els.cognitiveMapCanvas.clientWidth - 24);
+  cognitiveMapZoom = Math.min(1, availableWidth / cognitiveMapDimensions.width);
+  updateCognitiveMapZoom();
+}
+
+async function submitCognitiveMap(event) {
+  event.preventDefault();
+  const idea = els.cognitiveMapIdea.value.trim();
+  if (!idea) {
+    els.cognitiveMapStatus.textContent = 'Décris d’abord le sujet à cartographier.';
+    return;
+  }
+  els.btnGenerateCognitiveMap.disabled = true;
+  els.cognitiveMapStatus.textContent = 'Atlas analyse le sujet et construit la carte…';
+  els.cognitiveMapOutput.classList.add('hidden');
+  try {
+    const map = await requestToolApi('/api/cognitive-map', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: cognitiveMapMode,
+        idea,
+        context: els.cognitiveMapContext.value.trim(),
+        includeAtlasContext: cognitiveMapMode === 'knowledge' && els.cognitiveMapIncludeAtlasContext.checked,
+      }),
+    });
+    renderCognitiveMap(map);
+    els.cognitiveMapStatus.textContent = map.localOnly
+      ? `Carte créée localement avec ${map.model}.`
+      : `Carte créée avec ${map.provider} (${map.model}).`;
+  } catch (error) {
+    els.cognitiveMapStatus.textContent = `Analyse indisponible : ${error.message}`;
+  } finally {
+    els.btnGenerateCognitiveMap.disabled = false;
+  }
 }
 
 function updateDocumentEditor() {
@@ -3410,11 +3822,14 @@ async function flipCoin(requestedResult) {
 function openToolsModal(section = 'all') {
   if (!els.toolsModal) return;
   const sections = {
-    all: ['OUTILS ATLAS', 'Minuteur · chronomètre · calculatrice · enregistreur · dé · pile ou face'],
+    all: ['MENU ATLAS', 'Accès direct aux outils, modules et jeux'],
+    games: ['JEUX ATLAS', 'Échecs · dames · morpion · Puissance 4 · bataille navale · démineur'],
     timer: ['MINUTEUR', 'Compte à rebours en direct · fermeture manuelle ou automatique'],
     stopwatch: ['CHRONOMÈTRE', 'Temps écoulé au centième · basé sur une horloge monotone'],
     calculator: ['CALCULATRICE', 'Calcul sécurisé · résultat affiché dans cette fenêtre'],
     recorder: ['ENREGISTREUR VOCAL', 'Audio enregistré localement · le microphone démarre après votre clic'],
+    code: ['ATELIER DE CODE', 'Analyse locale du workspace · modifications explicites uniquement'],
+    'cognitive-map': ['CARTOGRAPHIE COGNITIVE', 'Cartes mentales · connaissances · stratégies · projets'],
     dice: ['DÉ À 6 FACES', 'Lancer animé · résultat aléatoire sécurisé de 1 à 6'],
     coin: ['PILE OU FACE', 'Lancer animé · résultat aléatoire sécurisé et équiprobable'],
   };
@@ -3422,11 +3837,17 @@ function openToolsModal(section = 'all') {
   const [title, hint] = sections[section];
   els.toolsModalTitle.textContent = title;
   els.toolsModalHint.textContent = hint;
+  els.toolsMenuStatus.textContent = '';
   els.toolsModal.dataset.toolSection = section;
   els.toolsModal.querySelector('.tools-grid').classList.toggle('is-focused', section !== 'all');
   els.toolsModal.classList.toggle('is-focused', section !== 'all');
   for (const card of els.toolsModal.querySelectorAll('.tool-card[data-tool-section]')) {
     card.classList.toggle('hidden', section !== 'all' && card.dataset.toolSection !== section);
+  }
+  for (const heading of els.toolsModal.querySelectorAll('[data-menu-group]')) {
+    const showHeading = section === 'all'
+      || (heading.dataset.menuGroup === 'games' ? section === 'games' : section !== 'games');
+    heading.classList.toggle('hidden', !showHeading);
   }
 
   openDashboard();
@@ -3435,6 +3856,50 @@ function openToolsModal(section = 'all') {
   if (!toolsRefreshTimer) toolsRefreshTimer = window.setInterval(refreshToolsState, 1000);
   if (!stopwatchPaintTimer) stopwatchPaintTimer = window.setInterval(renderStopwatchDisplay, 50);
   resetToolsAutoClose();
+}
+
+function closeToolsForMenuNavigation() {
+  if (state.recordingStarting || state.mediaRecorder?.state === 'recording') {
+    closeToolsModal();
+    return false;
+  }
+  closeToolsModal();
+  return els.toolsModal.classList.contains('hidden');
+}
+
+async function openGameFromMenu(game) {
+  if (!closeToolsForMenuNavigation()) return;
+  openDashboard();
+  try {
+    if (game === 'chess' || game === 'checkers') {
+      const gameName = game === 'chess' ? 'Échecs' : 'Dames';
+      const data = await requestToolApi(`/api/${game}/new`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerColor: 'w', difficulty: 'normal' }),
+      });
+      const stageId = game === 'chess' ? 'chessStage' : 'checkersStage';
+      const controller = game === 'chess' ? window.AtlasChess : window.AtlasCheckers;
+      if (!controller) throw new Error(`L’interface ${gameName.toLowerCase()} n’est pas chargée.`);
+      showStage(stageId);
+      controller.openAndSync(data.state || data);
+      return;
+    }
+
+    const gameOptions = {
+      'tic-tac-toe': ['ticTacToeStage', window.AtlasBoardGames?.openTicTacToe],
+      'connect-four': ['connectFourStage', window.AtlasBoardGames?.openConnectFour],
+      battleship: ['battleshipStage', window.AtlasBoardGames?.openBattleship],
+      minesweeper: ['minesweeperStage', window.AtlasBoardGames?.openMinesweeper],
+    };
+    const option = gameOptions[game];
+    if (!option?.[1]) throw new Error('L’interface du jeu n’est pas chargée.');
+    showStage(option[0]);
+    await option[1](true);
+  } catch (error) {
+    openToolsModal('games');
+    els.toolsMenuStatus.textContent = `Impossible d’ouvrir ce jeu : ${error.message}`;
+  }
 }
 
 function closeToolsModal() {
@@ -3694,6 +4159,7 @@ for (const eventName of ['pointerdown', 'focusin', 'keydown']) {
 }
 
 els.btnCode?.addEventListener('click', () => {
+  if (!closeToolsForMenuNavigation()) return;
   els.codeModal.classList.remove('hidden');
   refreshCodeContext();
   els.codePrompt.focus();
@@ -3704,9 +4170,14 @@ els.btnCloseCode?.addEventListener('click', () => els.codeModal.classList.add('h
 els.codeModal?.addEventListener('click', (event) => {
   if (event.target === els.codeModal) els.codeModal.classList.add('hidden');
 });
-els.btnTools?.addEventListener('click', () => openToolsModal('all'));
+els.btnMenu?.addEventListener('click', () => openToolsModal('all'));
 els.btnCloseTools?.addEventListener('click', closeToolsModal);
 els.toolsModal?.addEventListener('click', (event) => {
+  const gameButton = event.target.closest('[data-open-game]');
+  if (gameButton) {
+    void openGameFromMenu(gameButton.dataset.openGame);
+    return;
+  }
   if (event.target === els.toolsModal) closeToolsModal();
 });
 const resetDashboardStandbyOnActivity = () => scheduleDashboardStandby();
@@ -3769,6 +4240,20 @@ els.btnCloseDocuments?.addEventListener('click', closeDocumentsModal);
 els.documentsModal?.addEventListener('click', (event) => {
   if (event.target === els.documentsModal) closeDocumentsModal();
 });
+els.btnCognitiveMap?.addEventListener('click', () => {
+  if (closeToolsForMenuNavigation()) openCognitiveMap();
+});
+els.btnCloseCognitiveMap?.addEventListener('click', closeCognitiveMap);
+els.cognitiveMapModal?.addEventListener('click', (event) => {
+  if (event.target === els.cognitiveMapModal) closeCognitiveMap();
+});
+for (const modeButton of els.cognitiveMapModes) {
+  modeButton.addEventListener('click', () => setCognitiveMapMode(modeButton.dataset.mapMode));
+}
+els.cognitiveMapForm?.addEventListener('submit', submitCognitiveMap);
+els.btnMapZoomOut?.addEventListener('click', () => zoomCognitiveMap(-0.15));
+els.btnMapZoomIn?.addEventListener('click', () => zoomCognitiveMap(0.15));
+els.btnMapZoomReset?.addEventListener('click', fitCognitiveMap);
 window.addEventListener('beforeunload', (event) => {
   if (state.recordingStarting || state.mediaRecorder?.state === 'recording') {
     event.preventDefault();
@@ -4064,6 +4549,10 @@ const closeModal = () => els.settingsModal.classList.add('hidden');
 const closeSecurityCodeModal = () => {
   els.securityCodeModal.classList.add('hidden');
   els.securityCodeInput.value = '';
+  els.securityCodeInput.type = 'password';
+  els.btnToggleSecurityCode.setAttribute('aria-pressed', 'false');
+  els.btnToggleSecurityCode.setAttribute('aria-label', 'Afficher le code de sécurité');
+  els.btnToggleSecurityCode.title = 'Afficher le code';
   els.securityCodeStatus.textContent = '';
 };
 function openSettingsFlow() {
@@ -4081,6 +4570,13 @@ els.securityCodeModal.addEventListener('click', (event) => {
   if (event.target === els.securityCodeModal) closeSecurityCodeModal();
 });
 els.btnCancelSecurityCode.addEventListener('click', closeSecurityCodeModal);
+els.btnToggleSecurityCode.addEventListener('click', () => {
+  const showCode = els.securityCodeInput.type === 'password';
+  els.securityCodeInput.type = showCode ? 'text' : 'password';
+  els.btnToggleSecurityCode.setAttribute('aria-pressed', String(showCode));
+  els.btnToggleSecurityCode.setAttribute('aria-label', `${showCode ? 'Masquer' : 'Afficher'} le code de sécurité`);
+  els.btnToggleSecurityCode.title = `${showCode ? 'Masquer' : 'Afficher'} le code`;
+});
 els.securityCodeForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = els.securityCodeForm.querySelector('button[type="submit"]');
@@ -4126,6 +4622,7 @@ els.settingsForm.addEventListener('submit', async (e) => {
     userName: els.cfgUserName.value.trim(),
     city: els.cfgCity.value,
     engine: els.cfgEngine.value,
+    sttProvider: els.cfgSttProvider ? els.cfgSttProvider.value : 'auto',
     llmProvider: els.cfgLlmProvider ? els.cfgLlmProvider.value : 'auto',
     geminiApiKey: els.cfgGeminiKey.value,
     geminiLiveModel: els.cfgGeminiLiveModel.value,
