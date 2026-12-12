@@ -66,10 +66,45 @@ export function normalizeWakePhrase(text) {
 
 export function isWakePhrase(text) {
   const source = String(text || '').trim();
-  if (WAKE_PHRASE_SET.has(normalizeWakePhrase(source))) return true;
+  const norm = normalizeWakePhrase(source);
+  if (!norm) return false;
+  if (WAKE_PHRASE_SET.has(norm)) return true;
 
   const directAddress = source.match(/^(.+?)\s*[,!:?]\s+\S+/u);
-  return Boolean(directAddress && WAKE_PHRASE_SET.has(normalizeWakePhrase(directAddress[1])));
+  if (directAddress && WAKE_PHRASE_SET.has(normalizeWakePhrase(directAddress[1]))) {
+    return true;
+  }
+
+  // Also recognize direct spoken commands starting with a wake phrase without punctuation
+  // (e.g. "Atlas ouvre le calendrier", "Bonjour Atlas quelle heure est-il"),
+  // while still ignoring third-person descriptive sentences like "Lumo est un personnage".
+  if (/^(?:atlas|lumo)\s+(?:est|etait|c est|reste|semble|a dit)\b/.test(norm)) {
+    return false;
+  }
+  const sortedPrefixes = [...WAKE_PHRASE_SET].sort((a, b) => b.length - a.length);
+  for (const prefix of sortedPrefixes) {
+    if (norm.startsWith(`${prefix} `) && norm.length > prefix.length + 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function extractWakeCommand(text) {
+  const source = String(text || '').trim();
+  if (!source) return '';
+  const punctuated = source.match(/^(.+?)\s*[,!:?]\s+(.+)$/u);
+  if (punctuated && WAKE_PHRASE_SET.has(normalizeWakePhrase(punctuated[1]))) {
+    return punctuated[2].trim();
+  }
+  const tokens = source.split(/\s+/);
+  for (let count = Math.min(4, tokens.length); count >= 1; count -= 1) {
+    const candidate = tokens.slice(0, count).join(' ');
+    if (WAKE_PHRASE_SET.has(normalizeWakePhrase(candidate))) {
+      return tokens.slice(count).join(' ').replace(/^[,!:?\s]+/, '').trim();
+    }
+  }
+  return '';
 }
 
 export function isStandbyPhrase(text) {

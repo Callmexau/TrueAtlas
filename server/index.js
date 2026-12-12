@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 
-import { ensureConfigSecretsEncrypted, getPublicConfig, saveConfig } from './config.js';
+import { ensureConfigSecretsEncrypted, getPublicConfig, getRuntimeCapabilities, saveConfig } from './config.js';
 import { readAuditLogs, recordAuditEvent, verifyAuditIntegrity } from './auditLog.js';
 import {
   getEmergencyState,
@@ -289,6 +289,15 @@ app.post('/api/security/unlock', (req, res) => {
   settingsUnlockTokens.set(token, now + 8 * 60 * 60 * 1000);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ token });
+});
+
+// Runtime capability flags (no secrets or PII) so the UI uses configured APIs immediately at boot
+app.get('/api/runtime', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    config: getRuntimeCapabilities(),
+    ttsVoices: AVAILABLE_TTS_VOICES,
+  });
 });
 
 // Health & config endpoints
@@ -701,7 +710,7 @@ app.post('/api/pipeline/voice', async (req, res) => {
     }
     const transcript = await transcribeAudio(audioBase64, mimeType);
     const cleanTranscript = (transcript || '').replace(/[^\p{L}\p{N}]/gu, '');
-    if (!cleanTranscript || cleanTranscript.length < 2) {
+    if (!cleanTranscript || cleanTranscript.length < 1) {
       const reply = "Je vous ai entendu, mais je n'ai pas compris. Pouvez-vous répéter ?";
       let ttsAudioBase64 = null;
       if (withTts) {

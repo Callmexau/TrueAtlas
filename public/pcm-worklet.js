@@ -7,7 +7,7 @@ class AtlasPcmProcessor extends AudioWorkletProcessor {
     super();
     this.targetRate = 16000;
     this.buffer = [];
-    this.chunkSamples = 1600; // 100ms at 16kHz
+    this.chunkSamples = 640; // 40ms at 16kHz for lower latency
     this.resampleOffset = 0;
   }
 

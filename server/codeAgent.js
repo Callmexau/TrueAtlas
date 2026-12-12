@@ -6,6 +6,7 @@ import {
   replaceProjectText,
   searchProjectFiles,
 } from './projectWorkspace.js';
+import { loadConfig } from './config.js';
 
 const OLLAMA_URL = 'http://127.0.0.1:11434';
 const CODE_MODEL = 'qwen2.5-coder:3b';
@@ -116,18 +117,387 @@ async function getInstalledModels() {
   return Array.isArray(data.models) ? data.models.map((model) => model.name) : [];
 }
 
-export async function getLocalCodeStatus() {
+export function getCloudCodeChain(cfg = loadConfig()) {
+  const defaultOrder = ['groq', 'gemini', 'openrouter', 'openai', 'anthropic', 'mistral'];
+  const preferred = cfg.llmProvider && cfg.llmProvider !== 'auto' ? [cfg.llmProvider] : [];
+  const order = [...new Set([...preferred, ...defaultOrder])];
+  const chain = [];
+
+  for (const id of order) {
+    if (id === 'groq' && cfg.groqApiKey) {
+      chain.push({
+        id: 'groq',
+        type: 'openai',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: cfg.groqApiKey,
+        model: cfg.groqModel || 'openai/gpt-oss-120b',
+      });
+    } else if (id === 'gemini' && cfg.geminiApiKey) {
+      chain.push({
+        id: 'gemini',
+        type: 'gemini',
+        apiKey: cfg.geminiApiKey,
+        model: cfg.geminiTextModel || 'gemini-3.5-flash',
+      });
+    } else if (id === 'openrouter' && cfg.openRouterApiKey) {
+      chain.push({
+        id: 'openrouter',
+        type: 'openai',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: cfg.openRouterApiKey,
+        model: cfg.openRouterModel || 'openrouter/free',
+        extraHeaders: {
+          'HTTP-Referer': 'http://localhost:3000',
+          'X-Title': 'Atlas Code Assistant',
+        },
+      });
+    } else if (id === 'openai' && cfg.openAiApiKey) {
+      chain.push({
+        id: 'openai',
+        type: 'openai',
+        endpoint: 'https://api.openai.com/v1/chat/completions',
+        apiKey: cfg.openAiApiKey,
+        model: cfg.openAiModel || 'gpt-4.1-mini',
+      });
+    } else if (id === 'anthropic' && cfg.anthropicApiKey) {
+      chain.push({
+        id: 'anthropic',
+        type: 'anthropic',
+        apiKey: cfg.anthropicApiKey,
+        model: cfg.anthropicModel || 'claude-sonnet-4-5',
+      });
+    } else if (id === 'mistral' && cfg.mistralApiKey) {
+      chain.push({
+        id: 'mistral',
+        type: 'openai',
+        endpoint: 'https://api.mistral.ai/v1/chat/completions',
+        apiKey: cfg.mistralApiKey,
+        model: cfg.mistralModel || 'mistral-small-latest',
+      });
+    }
+  }
+  return chain;
+}
+
+async function getOllamaCodeStatus() {
   try {
     const models = await getInstalledModels();
     return {
       available: models.some((name) => name === CODE_MODEL || name.startsWith(`${CODE_MODEL}:`)),
       model: CODE_MODEL,
       models,
-      workspace: getProjectSummary(),
     };
   } catch (error) {
-    return { available: false, model: CODE_MODEL, models: [], workspace: getProjectSummary(), error: error.message };
+    return { available: false, model: CODE_MODEL, models: [], error: error.message };
   }
+}
+
+export async function getLocalCodeStatus(cfg = loadConfig()) {
+  const cloudProviders = getCloudCodeChain(cfg).map(({ id, model }) => ({ id, model }));
+  const ollama = await getOllamaCodeStatus();
+  const cloudAvailable = cloudProviders.length > 0;
+  return {
+    available: cloudAvailable || ollama.available,
+    cloudAvailable,
+    ollamaAvailable: ollama.available,
+    cloudProviders,
+    preferredMode: cloudAvailable ? 'cloud' : (ollama.available ? 'local' : 'unavailable'),
+    model: cloudProviders[0]?.model || CODE_MODEL,
+    localModel: CODE_MODEL,
+    models: ollama.models,
+    workspace: getProjectSummary(),
+    error: ollama.error,
+  };
+}
+
+function toGeminiCodeTools(tools) {
+  return [
+    {
+      functionDeclarations: tools.map(({ function: fn }) => ({
+        name: fn.name,
+        description: fn.description,
+        parameters: {
+          type: 'OBJECT',
+          properties: Object.fromEntries(
+            Object.entries(fn.parameters?.properties || {}).map(([k, v]) => [
+              k,
+              { type: String(v.type || 'string').toUpperCase(), description: v.description || '' },
+            ])
+          ),
+          ...(fn.parameters?.required ? { required: fn.parameters.required } : {}),
+        },
+      })),
+    },
+  ];
+}
+
+async function runCloudOpenAICodeLoop(provider, systemPrompt, history, cleanPrompt, tools, canWrite) {
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...sanitizeHistory(history),
+    { role: 'user', content: cleanPrompt },
+  ];
+  const filesChanged = new Set();
+  const toolCalls = [];
+
+  for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+    const response = await fetch(provider.endpoint, {
+      method: 'POST',
+      signal: AbortSignal.timeout(45000),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${provider.apiKey}`,
+        ...(provider.extraHeaders || {}),
+      },
+      body: JSON.stringify({
+        model: provider.model,
+        messages,
+        tools,
+        tool_choice: 'auto',
+        temperature: 0.15,
+        max_tokens: 1800,
+      }),
+    });
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 400);
+      const err = new Error(`Erreur ${provider.id} (${response.status}) : ${detail}`);
+      err.filesChangedCount = filesChanged.size;
+      throw err;
+    }
+    const data = await response.json();
+    const assistantMessage = data.choices?.[0]?.message;
+    if (!assistantMessage) {
+      const err = new Error(`Réponse vide de ${provider.id}.`);
+      err.filesChangedCount = filesChanged.size;
+      throw err;
+    }
+    const calls = Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : [];
+    if (!calls.length) {
+      return {
+        reply: String(assistantMessage.content || '').trim() || 'Je n’ai pas pu produire de réponse.',
+        filesChanged: [...filesChanged],
+        toolsUsed: toolCalls,
+        localOnly: false,
+        provider: provider.id,
+        model: provider.model,
+      };
+    }
+
+    messages.push({
+      role: 'assistant',
+      content: assistantMessage.content || '',
+      tool_calls: calls,
+    });
+    for (const call of calls) {
+      const name = typeof call.function?.name === 'string' ? call.function.name : 'unknown';
+      let args = call.function?.arguments || {};
+      let result;
+      try {
+        if (typeof args === 'string') args = JSON.parse(args);
+        if (!args || typeof args !== 'object' || Array.isArray(args)) {
+          throw new Error('Les arguments de l’outil sont invalides.');
+        }
+        if (!canWrite && ['replace_project_text', 'create_project_file'].includes(name)) {
+          throw new Error('Aucune modification n’est autorisée sans demande explicite dans ce message.');
+        }
+        result = await executeCodeTool(name, args);
+      } catch (error) {
+        result = { error: error.message };
+      }
+      if (result?.changed && result.path) filesChanged.add(result.path);
+      toolCalls.push({ name, path: result?.path || null, error: result?.error || null });
+      messages.push({
+        role: 'tool',
+        name,
+        tool_call_id: call.id,
+        content: JSON.stringify(result),
+      });
+    }
+  }
+
+  return {
+    reply: 'J’ai atteint la limite d’étapes autorisée pour cette demande. Voici les changements déjà appliqués, s’il y en a.',
+    filesChanged: [...filesChanged],
+    toolsUsed: toolCalls,
+    localOnly: false,
+    provider: provider.id,
+    model: provider.model,
+  };
+}
+
+async function runCloudGeminiCodeLoop(provider, systemPrompt, history, cleanPrompt, tools, canWrite) {
+  const candidates = [...new Set([provider.model || 'gemini-3.5-flash', 'gemini-3.5-flash', 'gemini-flash-latest'])];
+  let lastError = null;
+  for (const model of candidates) {
+    const filesChanged = new Set();
+    const toolCalls = [];
+    try {
+      const contents = [
+        ...sanitizeHistory(history).map((m) => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: m.content }],
+        })),
+        { role: 'user', parts: [{ text: cleanPrompt }] },
+      ];
+      const geminiTools = toGeminiCodeTools(tools);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(provider.apiKey)}`;
+
+      for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+        const res = await fetch(url, {
+          method: 'POST',
+          signal: AbortSignal.timeout(45000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            tools: geminiTools,
+            generationConfig: { temperature: 0.15, maxOutputTokens: 1800 },
+          }),
+        });
+        if (!res.ok) {
+          const detail = (await res.text()).slice(0, 400);
+          throw new Error(`Erreur Gemini (${res.status}) : ${detail}`);
+        }
+        const data = await res.json();
+        const candidateContent = data.candidates?.[0]?.content;
+        const parts = candidateContent?.parts || [];
+        const fnCalls = parts.filter((p) => p.functionCall);
+        if (!fnCalls.length) {
+          const text = parts.map((p) => p.text || '').join('').trim();
+          return {
+            reply: text || 'Je n’ai pas pu produire de réponse.',
+            filesChanged: [...filesChanged],
+            toolsUsed: toolCalls,
+            localOnly: false,
+            provider: 'gemini',
+            model,
+          };
+        }
+        contents.push(candidateContent);
+        const responseParts = [];
+        for (const part of fnCalls) {
+          const name = part.functionCall.name;
+          const args = part.functionCall.args && typeof part.functionCall.args === 'object' ? part.functionCall.args : {};
+          let result;
+          try {
+            if (!canWrite && ['replace_project_text', 'create_project_file'].includes(name)) {
+              throw new Error('Aucune modification n’est autorisée sans demande explicite dans ce message.');
+            }
+            result = await executeCodeTool(name, args);
+          } catch (error) {
+            result = { error: error.message };
+          }
+          if (result?.changed && result.path) filesChanged.add(result.path);
+          toolCalls.push({ name, path: result?.path || null, error: result?.error || null });
+          responseParts.push({ functionResponse: { name, response: { result } } });
+        }
+        contents.push({ role: 'user', parts: responseParts });
+      }
+      return {
+        reply: 'J’ai atteint la limite d’étapes autorisée pour cette demande. Voici les changements déjà appliqués, s’il y en a.',
+        filesChanged: [...filesChanged],
+        toolsUsed: toolCalls,
+        localOnly: false,
+        provider: 'gemini',
+        model,
+      };
+    } catch (error) {
+      error.filesChangedCount = filesChanged.size;
+      if (filesChanged.size > 0) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+async function runCloudAnthropicCodeLoop(provider, systemPrompt, history, cleanPrompt, tools, canWrite) {
+  const messages = [
+    ...sanitizeHistory(history).map((item) => ({
+      role: item.role === 'assistant' ? 'assistant' : 'user',
+      content: item.content,
+    })),
+    { role: 'user', content: cleanPrompt },
+  ];
+  const anthropicTools = tools.map(({ function: fn }) => ({
+    name: fn.name,
+    description: fn.description,
+    input_schema: fn.parameters,
+  }));
+  const filesChanged = new Set();
+  const toolCalls = [];
+
+  for (let turn = 0; turn < MAX_TURNS; turn += 1) {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      signal: AbortSignal.timeout(45000),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': provider.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: provider.model,
+        max_tokens: 1800,
+        temperature: 0.15,
+        system: systemPrompt,
+        messages,
+        tools: anthropicTools,
+        tool_choice: { type: 'auto' },
+      }),
+    });
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 400);
+      const err = new Error(`Erreur Anthropic (${response.status}) : ${detail}`);
+      err.filesChangedCount = filesChanged.size;
+      throw err;
+    }
+    const data = await response.json();
+    const blocks = Array.isArray(data.content) ? data.content : [];
+    const calls = blocks.filter((block) => block.type === 'tool_use');
+    if (!calls.length) {
+      const reply = blocks.filter((b) => b.type === 'text').map((b) => b.text || '').join('').trim();
+      return {
+        reply: reply || 'Je n’ai pas pu produire de réponse.',
+        filesChanged: [...filesChanged],
+        toolsUsed: toolCalls,
+        localOnly: false,
+        provider: 'anthropic',
+        model: provider.model,
+      };
+    }
+
+    messages.push({ role: 'assistant', content: blocks });
+    const toolResults = [];
+    for (const call of calls) {
+      const args = call.input && typeof call.input === 'object' ? call.input : {};
+      let result;
+      try {
+        if (!canWrite && ['replace_project_text', 'create_project_file'].includes(call.name)) {
+          throw new Error('Aucune modification n’est autorisée sans demande explicite dans ce message.');
+        }
+        result = await executeCodeTool(call.name, args);
+      } catch (error) {
+        result = { error: error.message };
+      }
+      if (result?.changed && result.path) filesChanged.add(result.path);
+      toolCalls.push({ name: call.name, path: result?.path || null, error: result?.error || null });
+      toolResults.push({
+        type: 'tool_result',
+        tool_use_id: call.id,
+        content: JSON.stringify(result),
+      });
+    }
+    messages.push({ role: 'user', content: toolResults });
+  }
+
+  return {
+    reply: 'J’ai atteint la limite d’étapes autorisée pour cette demande. Voici les changements déjà appliqués, s’il y en a.',
+    filesChanged: [...filesChanged],
+    toolsUsed: toolCalls,
+    localOnly: false,
+    provider: 'anthropic',
+    model: provider.model,
+  };
 }
 
 async function callLocalModel(messages, tools) {
@@ -169,19 +539,10 @@ async function executeCodeTool(name, args) {
   }
 }
 
-export async function runLocalCodeAgent({ prompt, history = [] }) {
+export async function runLocalCodeAgent({ prompt, history = [] }, cfg = loadConfig()) {
   const cleanPrompt = String(prompt || '').trim();
   if (!cleanPrompt) throw new Error('Décris la tâche de code à effectuer.');
   if (cleanPrompt.length > 5000) throw new Error('La demande dépasse la limite de 5 000 caractères.');
-
-  const status = await getLocalCodeStatus();
-  if (!status.available) {
-    throw new Error(
-      status.error
-        ? `Le service Ollama local est indisponible : ${status.error}`
-        : `Le modèle local ${CODE_MODEL} n’est pas installé.`
-    );
-  }
 
   const canWrite = hasExplicitWriteIntent(cleanPrompt);
   const project = getProjectSummary();
@@ -197,12 +558,43 @@ RÈGLES IMPÉRATIVES :
 - N’utilise les outils d’écriture que si la demande actuelle de l’utilisateur demande explicitement une modification. Sinon, analyse et propose les changements sans rien écrire.
 - Réponds en français, avec un résumé clair et les chemins relatifs des fichiers concernés. Signale les vérifications que tu n’as pas pu effectuer.`;
 
+  const tools = canWrite ? [...READ_TOOLS, ...WRITE_TOOLS] : READ_TOOLS;
+  const cloudChain = getCloudCodeChain(cfg);
+  let lastCloudError = null;
+
+  for (const provider of cloudChain) {
+    try {
+      if (provider.type === 'openai') {
+        return await runCloudOpenAICodeLoop(provider, systemPrompt, history, cleanPrompt, tools, canWrite);
+      }
+      if (provider.type === 'gemini') {
+        return await runCloudGeminiCodeLoop(provider, systemPrompt, history, cleanPrompt, tools, canWrite);
+      }
+      if (provider.type === 'anthropic') {
+        return await runCloudAnthropicCodeLoop(provider, systemPrompt, history, cleanPrompt, tools, canWrite);
+      }
+    } catch (error) {
+      if (error.filesChangedCount > 0) throw error;
+      lastCloudError = error;
+    }
+  }
+
+  // Fallback to local Ollama only when cloud APIs are unavailable or unconfigured
+  const ollama = await getOllamaCodeStatus();
+  if (!ollama.available) {
+    if (lastCloudError) throw lastCloudError;
+    throw new Error(
+      ollama.error
+        ? `Aucune API cloud configurée et le service Ollama local est indisponible : ${ollama.error}`
+        : `Aucune API cloud configurée et le modèle local ${CODE_MODEL} n’est pas installé.`
+    );
+  }
+
   const messages = [
     { role: 'system', content: systemPrompt },
     ...sanitizeHistory(history),
     { role: 'user', content: cleanPrompt },
   ];
-  const tools = canWrite ? [...READ_TOOLS, ...WRITE_TOOLS] : READ_TOOLS;
   const filesChanged = new Set();
   const toolCalls = [];
 

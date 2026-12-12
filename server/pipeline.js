@@ -8,7 +8,7 @@ import { assertMachinePermission } from './machinePermissions.js';
 import { redactSensitiveData } from './securityPrivacy.js';
 
 /**
- * Transcribes WAV/WebM audio with Groq, OpenAI, or Gemini.
+ * Transcribes WAV/WebM audio with Groq, OpenAI, or Gemini (with automatic fallback across configured APIs).
  */
 export async function transcribeAudio(audioBase64, mimeType = 'audio/wav', cfg = loadConfig()) {
   assertNotEmergencyStopped();
@@ -16,72 +16,91 @@ export async function transcribeAudio(audioBase64, mimeType = 'audio/wav', cfg =
   const buffer = Buffer.from(audioBase64, 'base64');
   if (buffer.length < 400) return '';
 
+  const ext = mimeType.includes('webm') ? 'webm' : 'wav';
+  const errors = [];
+
   if (cfg.groqApiKey) {
-    const ext = mimeType.includes('webm') ? 'webm' : 'wav';
-    const form = new FormData();
-    form.append('file', new Blob([buffer], { type: mimeType }), `speech.${ext}`);
-    form.append('model', 'whisper-large-v3-turbo');
-    form.append('language', 'fr');
-    form.append('response_format', 'json');
+    try {
+      const form = new FormData();
+      form.append('file', new Blob([buffer], { type: mimeType }), `speech.${ext}`);
+      form.append('model', 'whisper-large-v3-turbo');
+      form.append('language', 'fr');
+      form.append('response_format', 'json');
 
-    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${cfg.groqApiKey}` },
-      body: form,
-    });
+      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cfg.groqApiKey}` },
+        body: form,
+      });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Erreur Groq Whisper (${res.status}) : ${errText}`);
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Erreur Groq Whisper (${res.status}) : ${errText}`);
+      }
+      const data = await res.json();
+      return (data.text || '').trim();
+    } catch (err) {
+      errors.push(err);
     }
-    const data = await res.json();
-    return (data.text || '').trim();
   }
 
   if (cfg.openAiApiKey) {
-    const ext = mimeType.includes('webm') ? 'webm' : 'wav';
-    const form = new FormData();
-    form.append('file', new Blob([buffer], { type: mimeType }), `speech.${ext}`);
-    form.append('model', 'whisper-1');
-    form.append('language', 'fr');
-    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${cfg.openAiApiKey}` },
-      body: form,
-    });
+    try {
+      const form = new FormData();
+      form.append('file', new Blob([buffer], { type: mimeType }), `speech.${ext}`);
+      form.append('model', 'whisper-1');
+      form.append('language', 'fr');
+      const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cfg.openAiApiKey}` },
+        body: form,
+      });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Erreur transcription OpenAI (${res.status}) : ${errText}`);
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Erreur transcription OpenAI (${res.status}) : ${errText}`);
+      }
+      const data = await res.json();
+      return (data.text || '').trim();
+    } catch (err) {
+      errors.push(err);
     }
-    const data = await res.json();
-    return (data.text || '').trim();
   }
 
   if (cfg.geminiApiKey) {
-    const model = cfg.geminiTextModel || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.geminiApiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: 'Transcris exactement et uniquement les paroles prononcées en français dans cet audio. S’il n’y a aucune parole claire, réponds une chaîne vide.' },
-              { inlineData: { mimeType, data: audioBase64 } },
+    const modelsToTry = [...new Set([cfg.geminiTextModel || 'gemini-3.5-flash', 'gemini-3.5-flash', 'gemini-flash-latest'])];
+    for (const model of modelsToTry) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.geminiApiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: 'Transcris exactement et uniquement les paroles prononcées en français dans cet audio. S’il n’y a aucune parole claire, réponds une chaîne vide.' },
+                  { inlineData: { mimeType, data: audioBase64 } },
+                ],
+              },
             ],
-          },
-        ],
-        generationConfig: { temperature: 0 },
-      }),
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Erreur transcription Gemini (${res.status}) : ${errText}`);
+            generationConfig: { temperature: 0 },
+          }),
+        });
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`Erreur transcription Gemini (${res.status}) : ${errText}`);
+        }
+        const data = await res.json();
+        return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+      } catch (err) {
+        errors.push(err);
+      }
     }
-    const data = await res.json();
-    return (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+  }
+
+  if (errors.length > 0) {
+    throw errors[0];
   }
 
   throw new Error('Aucune clé Groq, OpenAI ou Gemini configurée pour la transcription serveur. Utilise la reconnaissance vocale du navigateur ou ajoute une clé compatible.');
@@ -484,9 +503,33 @@ export async function runLocalFallback(userText, cfg, location = null) {
     };
   }
 
-  if (/\b(retour|retourne|reviens|affiche|ouvre|montre)\b.*\b(holoforme|accueil|ecran principal)\b/.test(normalizedQuery)) {
-    const res = await executeTool('show_holoform');
-    toolsUsed.push({ name: 'show_holoform', args: {}, result: res });
+  if (/\b(quitte|ferme|arrete|cache|masque)\b.*\b(immersion|avatar|plein ecran)\b|\b(affiche|reviens|montre)\b.*\b(interface|tableau de bord|hud)\b/.test(normalizedQuery)) {
+    const res = await executeTool('show_holoform', { mode: 'abstract', immersive: false });
+    toolsUsed.push({ name: 'show_holoform', args: { mode: 'abstract', immersive: false }, result: res });
+    return { reply: 'Très bien. Je restaure l’interface complète et mon holoforme.', toolsUsed };
+  }
+
+  if (/\b(visage|miroir|blanche neige|avatar visage|portrait|buste|ta tete|ton apparence)\b/.test(normalizedQuery)) {
+    const res = await executeTool('show_holoform', { mode: 'face', immersive: true, expression: 'speaking' });
+    toolsUsed.push({ name: 'show_holoform', args: { mode: 'face', immersive: true, expression: 'speaking' }, result: res });
+    return { reply: 'Me voici sous la forme du visage miroir, prêt à échanger avec vous.', toolsUsed };
+  }
+
+  if (/\b(bonhomme|personnage|avatar qui marche|marche pour moi|transforme.*bonhomme)\b/.test(normalizedQuery)) {
+    const res = await executeTool('show_holoform', { mode: 'walker', immersive: true, expression: 'greeting' });
+    toolsUsed.push({ name: 'show_holoform', args: { mode: 'walker', immersive: true, expression: 'greeting' }, result: res });
+    return { reply: 'Très bien. Je prends forme animée et me mets en mouvement.', toolsUsed };
+  }
+
+  if (/\b(affiche|montre|mets|ouvre|voir|passe|bascule|reviens)\b.*\b(planete|globe|terre|monde)\b/.test(normalizedQuery)) {
+    const res = await executeTool('show_holoform', { mode: 'planet' });
+    toolsUsed.push({ name: 'show_holoform', args: { mode: 'planet' }, result: res });
+    return { reply: 'Très bien. Voici la représentation planétaire.', toolsUsed };
+  }
+
+  if (/\b(retour|retourne|reviens|affiche|ouvre|montre|passe|bascule)\b.*\b(holoforme|forme abstraite|accueil|ecran principal)\b/.test(normalizedQuery)) {
+    const res = await executeTool('show_holoform', { mode: 'abstract' });
+    toolsUsed.push({ name: 'show_holoform', args: { mode: 'abstract' }, result: res });
     return { reply: 'Bien sûr. Voici mon holoforme.', toolsUsed };
   }
 
@@ -968,20 +1011,29 @@ export async function invokeProvider(provider, userText, history, cfg, location)
     });
   }
   if (provider === 'gemini' && cfg.geminiApiKey) {
-    return runGeminiRestLoop({
-      apiKey: cfg.geminiApiKey,
-      model: cfg.geminiTextModel || 'gemini-2.5-flash',
-      userText,
-      history,
-      cfg,
-      location,
-    });
+    const candidates = [...new Set([cfg.geminiTextModel || 'gemini-3.5-flash', 'gemini-3.5-flash', 'gemini-flash-latest'])];
+    let geminiErr = null;
+    for (const model of candidates) {
+      try {
+        return await runGeminiRestLoop({
+          apiKey: cfg.geminiApiKey,
+          model,
+          userText,
+          history,
+          cfg,
+          location,
+        });
+      } catch (err) {
+        geminiErr = err;
+      }
+    }
+    throw geminiErr;
   }
   if (provider === 'openrouter' && cfg.openRouterApiKey) {
     return runOpenAILoop({
       endpoint: 'https://openrouter.ai/api/v1/chat/completions',
       apiKey: cfg.openRouterApiKey,
-      model: cfg.openRouterModel || 'meta-llama/llama-3.3-70b-instruct:free',
+      model: cfg.openRouterModel || 'openrouter/free',
       userText,
       history,
       cfg,
@@ -1033,6 +1085,49 @@ export async function processTextTurn(userText, history = [], { withTts = true, 
   }
 }
 
+const UI_STAGE_TOOLS = new Set([
+  'show_holoform',
+  'show_tools',
+  'show_media',
+  'show_documents',
+  'start_ambience',
+  'chess_new_game',
+  'checkers_new_game',
+  'tic_tac_toe_new_game',
+  'connect_four_new_game',
+  'battleship_new_game',
+  'minesweeper_new_game',
+]);
+
+export function classifySpontaneousAvatar(userText = '', _replyText = '') {
+  const normUser = String(userText || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’]/g, "'");
+
+  if (/\b(quitte|ferme|arrete|cache|masque)\b.*\b(immersion|avatar|plein ecran)\b|\b(affiche|reviens|montre)\b.*\b(interface|tableau de bord|hud)\b/.test(normUser)) {
+    return { mode: 'abstract', immersive: false, expression: 'neutral' };
+  }
+  if (/\b(visage|portrait|buste|ta tete|ton apparence|miroir|blanche neige)\b/.test(normUser)) {
+    return { mode: 'face', immersive: true, expression: 'speaking' };
+  }
+  if (/\b(bonhomme|personnage|avatar qui marche|marche pour moi|transforme.*bonhomme)\b/.test(normUser)) {
+    return { mode: 'walker', immersive: true, expression: 'greeting' };
+  }
+
+  // Trigger spontaneously ONLY on clear deep philosophical, storytelling, or active mission user prompts
+  if (/\b(partons en mission|explore ce parcours|fais une promenade|mode aventure|mets[- ]toi en marche)\b/.test(normUser)) {
+    return { mode: 'walker', immersive: true, expression: 'speaking' };
+  }
+
+  if (/\b(raconte[- ]moi une histoire|philosophie|as[- ]tu une conscience|qui es[- ]tu vraiment|parle[- ]moi de toi)\b/.test(normUser)) {
+    return { mode: 'face', immersive: true, expression: 'speaking' };
+  }
+
+  return null;
+}
+
 async function processTextTurnWithSignal(userText, history = [], { withTts = true, location = null, signal } = {}) {
   if (signal?.aborted) {
     throw new Error('Traitement interrompu par arrêt d’urgence.');
@@ -1046,7 +1141,7 @@ async function processTextTurnWithSignal(userText, history = [], { withTts = tru
     ? { latitude: Number(location.latitude), longitude: Number(location.longitude) }
     : null;
   const cfg = loadConfig();
-  const defaultOrder = ['groq', 'mistral', 'gemini', 'openrouter', 'openai', 'anthropic'];
+  const defaultOrder = ['groq', 'gemini', 'openrouter', 'openai', 'anthropic', 'mistral'];
   const preferred = cfg.llmProvider && cfg.llmProvider !== 'auto' ? [cfg.llmProvider] : [];
   const chain = [...new Set([...preferred, ...defaultOrder])];
 
@@ -1066,10 +1161,27 @@ async function processTextTurnWithSignal(userText, history = [], { withTts = tru
   }
 
   if (!result) {
-    if (lastError) {
-      throw lastError;
-    }
     result = await runLocalFallback(userText, cfg, deviceLocation);
+    if (lastError && (!result.toolsUsed || result.toolsUsed.length === 0)) {
+      result = {
+        ...result,
+        reply: `Les API cloud étant momentanément inaccessibles, j’utilise le mode local de secours. ${result.reply}`,
+        fallbackUsed: true,
+      };
+    }
+  }
+
+  let avatarState = null;
+  const hadUiStageTool = Array.isArray(result.toolsUsed) && result.toolsUsed.some((t) => UI_STAGE_TOOLS.has(t.name));
+  if (!hadUiStageTool) {
+    const spontaneous = classifySpontaneousAvatar(userText, result.reply);
+    if (spontaneous) {
+      avatarState = spontaneous;
+      await executeTool('show_holoform', spontaneous);
+    }
+  } else {
+    const explicitHolo = [...(result.toolsUsed || [])].reverse().find((t) => t.name === 'show_holoform');
+    if (explicitHolo?.result) avatarState = explicitHolo.result;
   }
 
   let ttsAudioBase64 = null;
@@ -1090,6 +1202,7 @@ async function processTextTurnWithSignal(userText, history = [], { withTts = tru
   return {
     reply: result.reply,
     toolsUsed: result.toolsUsed,
+    avatarState,
     ttsAudioBase64,
     ttsMimeType,
   };

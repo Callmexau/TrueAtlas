@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { invokeProvider, processTextTurn, runLocalFallback, transcribeAudio } from './pipeline.js';
+import { classifySpontaneousAvatar, invokeProvider, processTextTurn, runLocalFallback, transcribeAudio } from './pipeline.js';
 import { executeTool, getActiveTimers, getStopwatchState, setUiNotifier } from './tools.js';
-import { resolveEngine } from './config.js';
+import { getRuntimeCapabilities, resolveEngine } from './config.js';
 
 test('spoken standby commands bypass model and tool processing', async () => {
   const result = await processTextTurn('Atlas, mets-toi en veille', [], { withTts: false });
@@ -306,4 +306,106 @@ test('calculator evaluates arithmetic and rejects division by zero', async () =>
   const result = await executeTool('calculate', { expression: '2 * (3 + 4)' });
   assert.equal(result.result, 14);
   await assert.rejects(executeTool('calculate', { expression: '1 / 0' }), /Division par zéro/);
+});
+
+test('show_holoform switches between abstract holoform and planet mode', async () => {
+  const notifications = [];
+  setUiNotifier((event) => notifications.push(event));
+
+  try {
+    const planetTurn = await runLocalFallback('Atlas, affiche la planète', {});
+    assert.equal(planetTurn.toolsUsed[0].name, 'show_holoform');
+    assert.deepEqual(planetTurn.toolsUsed[0].args, { mode: 'planet' });
+    assert.deepEqual(planetTurn.toolsUsed[0].result, { shown: true, mode: 'planet' });
+
+    const abstractTurn = await runLocalFallback('Reviens à l’holoforme', {});
+    assert.equal(abstractTurn.toolsUsed[0].name, 'show_holoform');
+    assert.deepEqual(abstractTurn.toolsUsed[0].args, { mode: 'abstract' });
+    assert.deepEqual(abstractTurn.toolsUsed[0].result, { shown: true, mode: 'abstract' });
+
+    const defaultCall = await executeTool('show_holoform');
+    assert.deepEqual(defaultCall, { shown: true, mode: 'abstract' });
+  } finally {
+    setUiNotifier(null);
+  }
+
+  assert.deepEqual(notifications, [
+    { type: 'show_holoform', mode: 'planet' },
+    { type: 'show_holoform', mode: 'abstract' },
+    { type: 'show_holoform', mode: 'abstract' },
+  ]);
+});
+
+test('transcribeAudio cascades to fallback STT provider if primary fails', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    if (url.includes('api.groq.com')) {
+      return { ok: false, status: 503, text: async () => 'Groq temporarily unavailable' };
+    }
+    return { ok: true, json: async () => ({ text: 'fallback openai ok' }) };
+  };
+  try {
+    const audio = Buffer.alloc(500, 1).toString('base64');
+    const transcript = await transcribeAudio(audio, 'audio/wav', {
+      groqApiKey: 'groq-test',
+      openAiApiKey: 'openai-test',
+    });
+    assert.equal(transcript, 'fallback openai ok');
+    assert.equal(calls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('getRuntimeCapabilities exposes routing booleans without secrets or key previews', () => {
+  const runtime = getRuntimeCapabilities();
+  assert.ok(['gemini-live', 'pipeline', 'browser'].includes(runtime.resolvedEngine));
+  assert.equal('geminiKeyPreview' in runtime, false);
+  assert.equal('groqKeyPreview' in runtime, false);
+  assert.equal('userName' in runtime, false);
+  assert.equal('resendFromEmail' in runtime, false);
+});
+
+test('show_holoform supports Magic Mirror face, walker avatar, and spontaneous topic classification', async () => {
+  const notifications = [];
+  setUiNotifier((event) => notifications.push(event));
+
+  try {
+    const faceTurn = await runLocalFallback('Miroir de Blanche-Neige, montre ton visage', {});
+    assert.equal(faceTurn.toolsUsed[0].name, 'show_holoform');
+    assert.deepEqual(faceTurn.toolsUsed[0].result, {
+      shown: true,
+      mode: 'face',
+      immersive: true,
+      expression: 'speaking',
+    });
+
+    const walkerTurn = await runLocalFallback('Transforme-toi en petit bonhomme qui marche', {});
+    assert.equal(walkerTurn.toolsUsed[0].name, 'show_holoform');
+    assert.deepEqual(walkerTurn.toolsUsed[0].result, {
+      shown: true,
+      mode: 'walker',
+      immersive: true,
+      expression: 'greeting',
+    });
+
+    const exitTurn = await runLocalFallback('Quitte l’immersion et affiche l’interface', {});
+    assert.deepEqual(exitTurn.toolsUsed[0].result, {
+      shown: true,
+      mode: 'abstract',
+      immersive: false,
+      expression: 'neutral',
+    });
+  } finally {
+    setUiNotifier(null);
+  }
+
+  assert.equal(notifications.length, 3);
+  assert.equal(classifySpontaneousAvatar('Raconte-moi une histoire philosophique').mode, 'face');
+  assert.equal(classifySpontaneousAvatar('Montre-moi ton portrait').mode, 'face');
+  assert.equal(classifySpontaneousAvatar('Partons en mission explorer ce parcours').mode, 'walker');
+  assert.equal(classifySpontaneousAvatar('Bonjour Atlas, comment vas-tu ?', 'Bonjour ! Je pense pouvoir vous conseiller.'), null);
+  assert.equal(classifySpontaneousAvatar('Combien font 2 + 2 ?'), null);
 });

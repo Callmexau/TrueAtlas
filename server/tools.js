@@ -871,10 +871,25 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'show_holoform',
-    description: 'Revient à l’holoforme principal d’Atlas et le rend visible dans l’interface.',
+    description: 'Transforme et affiche la présence visuelle d’Atlas : holoforme abstrait ("abstract"), visage sculpté style Miroir magique ("face"), bonhomme animé qui marche et mime ("walker"), ou globe terrestre ("planet"). Active éventuellement le plein écran immersif remplaçant toute l’interface.',
     parameters: {
       type: 'OBJECT',
-      properties: {},
+      properties: {
+        mode: {
+          type: 'STRING',
+          enum: ['abstract', 'face', 'walker', 'planet'],
+          description: 'Mode visuel : "abstract" (onde 3D par défaut), "face" (visage Miroir pour dialogue/réflexion/récit), "walker" (bonhomme animé qui marche et réagit pour action/exploration), "planet" (globe terrestre).',
+        },
+        immersive: {
+          type: 'BOOLEAN',
+          description: 'Si true, remplace l’interface entière par l’avatar en plein écran (défaut true pour "face" et "walker", false pour "abstract" et "planet").',
+        },
+        expression: {
+          type: 'STRING',
+          enum: ['neutral', 'thinking', 'speaking', 'greeting', 'amused'],
+          description: 'Expression ou mimique initiale de l’avatar ("neutral", "thinking", "speaking", "greeting", "amused").',
+        },
+      },
     },
   },
   {
@@ -1646,8 +1661,20 @@ async function executeToolInternal(name, args = {}) {
     }
 
     case 'show_holoform': {
-      if (uiNotifier) uiNotifier({ type: 'show_holoform' });
-      return { shown: true };
+      const allowedModes = new Set(['abstract', 'planet', 'face', 'walker']);
+      const mode = allowedModes.has(args?.mode) ? args.mode : 'abstract';
+      const hasExtra = args?.immersive !== undefined || args?.expression !== undefined || mode === 'face' || mode === 'walker';
+      if (!hasExtra) {
+        if (uiNotifier) uiNotifier({ type: 'show_holoform', mode });
+        return { shown: true, mode };
+      }
+      const immersive = args?.immersive !== undefined
+        ? Boolean(args.immersive)
+        : (mode === 'face' || mode === 'walker');
+      const allowedExpr = new Set(['neutral', 'thinking', 'speaking', 'greeting', 'amused']);
+      const expression = allowedExpr.has(args?.expression) ? args.expression : 'neutral';
+      if (uiNotifier) uiNotifier({ type: 'show_holoform', mode, immersive, expression });
+      return { shown: true, mode, immersive, expression };
     }
 
     case 'start_ambience': {

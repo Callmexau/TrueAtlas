@@ -3034,93 +3034,158 @@ body.immersive-mode-active .chess-toolbar {
   position: relative;
   display: grid;
   width: 100%;
-  min-height: 178px;
+  min-height: 204px;
   place-items: center;
   overflow: hidden;
-  perspective: 700px;
-  background: radial-gradient(circle, rgba(212, 180, 131, 0.12), transparent 68%);
+  perspective: 820px;
+  perspective-origin: 50% 42%;
+  background: radial-gradient(circle at 50% 54%, rgba(212, 180, 131, 0.14), transparent 68%);
 }
 
 .randomizer-orbit {
   position: absolute;
-  width: 138px;
-  height: 138px;
+  width: 148px;
+  height: 148px;
   border: 1px solid rgba(212, 180, 131, 0.18);
   border-radius: 50%;
   box-shadow: 0 0 28px rgba(212, 180, 131, 0.08), inset 0 0 20px rgba(212, 180, 131, 0.04);
   animation: randomizer-orbit 8s linear infinite;
+  pointer-events: none;
 }
 
-.die-visual {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  width: 94px;
-  height: 94px;
-  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
-  padding: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.88);
-  border-radius: 21px;
-  background: linear-gradient(145deg, #fff8e9, #d9c7a6);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), inset 0 1px 2px #fff;
-  transform-style: preserve-3d;
+.throw-shadow {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  width: 82px;
+  height: 20px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0) 72%);
+  transform: translateX(-50%) scale(1);
+  filter: blur(4px);
+  pointer-events: none;
+  z-index: 0;
 }
+
+/* Real 6-faced 3D Die Cube */
+.die-cube {
+  --die-half: 43px;
+  position: relative;
+  z-index: 2;
+  width: 86px;
+  height: 86px;
+  transform-style: preserve-3d;
+  transform: rotateX(-16deg) rotateY(22deg);
+  will-change: transform;
+}
+
+.die-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  padding: 13px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 246, 224, 0.85);
+  background:
+    radial-gradient(circle at 26% 24%, rgba(255, 255, 255, 0.9), rgba(244, 232, 206, 0.96) 48%, #c7b089 100%);
+  box-shadow:
+    inset 0 2px 4px rgba(255, 255, 255, 0.85),
+    inset 0 -4px 8px rgba(108, 82, 46, 0.35),
+    0 0 0 1px rgba(92, 68, 36, 0.35);
+  backface-visibility: hidden;
+}
+
+.die-face-1 { transform: rotateY(0deg) translateZ(var(--die-half)); }
+.die-face-2 { transform: rotateY(90deg) translateZ(var(--die-half)); }
+.die-face-3 { transform: rotateX(90deg) translateZ(var(--die-half)); }
+.die-face-4 { transform: rotateX(-90deg) translateZ(var(--die-half)); }
+.die-face-5 { transform: rotateY(-90deg) translateZ(var(--die-half)); }
+.die-face-6 { transform: rotateY(180deg) translateZ(var(--die-half)); }
 
 .die-pip {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   align-self: center;
   justify-self: center;
   border-radius: 50%;
-  background: #19212a;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  background: radial-gradient(circle at 38% 35%, #2b323b, #0e1217 75%);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.78), 0 1px 0 rgba(255, 255, 255, 0.75);
   opacity: 0;
-  transform: scale(0.55);
-  transition: opacity 180ms ease, transform 180ms ease;
 }
 
 .die-pip.is-visible {
   opacity: 1;
-  transform: scale(1);
 }
 
-.die-visual.is-rolling {
-  animation: die-tumble 2.15s cubic-bezier(0.18, 0.72, 0.22, 1) both;
-}
-
+/* Antique Sculpted 3D Coin with Real Metallic Edge Thickness */
 .coin-visual {
   position: relative;
-  z-index: 1;
-  width: 116px;
-  height: 116px;
-  transform: rotateY(var(--coin-rest-angle, 0deg));
+  z-index: 2;
+  width: 118px;
+  height: 118px;
+  transform: rotateX(10deg) rotateY(var(--coin-rest-angle, 0deg));
   transform-style: preserve-3d;
+  will-change: transform;
 }
 
-.coin-visual.is-flipping {
-  animation: coin-tumble 2.15s cubic-bezier(0.15, 0.72, 0.22, 1) both;
+.coin-edge-layer {
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #b8842c, #6e4810 45%, #d9aa4d 75%, #5c3a0b);
+  border: 2px dashed rgba(62, 37, 7, 0.72);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
 }
+
+.coin-edge-layer.edge-n3 { transform: translateZ(-3.6px); }
+.coin-edge-layer.edge-n2 { transform: translateZ(-2.4px); }
+.coin-edge-layer.edge-n1 { transform: translateZ(-1.2px); }
+.coin-edge-layer.edge-0 { transform: translateZ(0px); }
+.coin-edge-layer.edge-p1 { transform: translateZ(1.2px); }
+.coin-edge-layer.edge-p2 { transform: translateZ(2.4px); }
+.coin-edge-layer.edge-p3 { transform: translateZ(3.6px); }
 
 .coin-side {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  border: 4px double rgba(92, 54, 15, 0.8);
   border-radius: 50%;
-  color: #5c360f;
-  font: 0.82rem var(--mono);
-  font-weight: 700;
-  letter-spacing: 0.1em;
   backface-visibility: hidden;
-  background:
-    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.72), transparent 30%),
-    radial-gradient(circle, #f8d878 0%, #d7a841 70%, #a87524 100%);
-  box-shadow: inset 0 0 0 6px rgba(255, 235, 169, 0.55), 0 12px 28px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+}
+
+.coin-front {
+  transform: translateZ(4.2px);
 }
 
 .coin-back {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(4.2px);
+}
+
+.coin-relief-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+}
+
+.coin-side::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: linear-gradient(
+    115deg,
+    transparent 24%,
+    rgba(255, 249, 219, 0.36) 48%,
+    rgba(255, 255, 255, 0.12) 56%,
+    transparent 74%
+  );
+  transform: translateX(var(--coin-sheen-x, -25%));
+  mix-blend-mode: screen;
+  pointer-events: none;
 }
 
 .randomizer-result {
@@ -3136,21 +3201,6 @@ body.immersive-mode-active .chess-toolbar {
 
 @keyframes randomizer-orbit {
   to { transform: rotate(360deg); }
-}
-
-@keyframes die-tumble {
-  0% { transform: translateY(0) rotateX(0) rotateY(0) scale(1); }
-  24% { transform: translateY(-30px) rotateX(300deg) rotateY(250deg) scale(1.04); }
-  52% { transform: translateY(4px) rotateX(680deg) rotateY(570deg) scale(0.94); }
-  76% { transform: translateY(-12px) rotateX(920deg) rotateY(850deg) scale(1.02); }
-  100% { transform: translateY(0) rotateX(1080deg) rotateY(1080deg) scale(1); }
-}
-
-@keyframes coin-tumble {
-  0% { transform: translateY(0) rotateY(var(--coin-start-angle)); }
-  45% { transform: translateY(-36px) rotateY(calc(var(--coin-start-angle) + 900deg)); }
-  72% { transform: translateY(2px) rotateY(calc(var(--coin-start-angle) + 1440deg)); }
-  100% { transform: translateY(0) rotateY(var(--coin-end-angle)); }
 }
 
 .recording-download {
@@ -3994,4 +4044,112 @@ body:not(.dashboard-awake) .text-chat-stage {
 .code-script-item,
 .timer-item {
   border-radius: 12px;
+}
+
+/* ---------------- Morphing Avatar & Spontaneous Fullscreen Immersion ---------------- */
+
+.avatar-subtitle {
+  position: absolute;
+  bottom: 66px;
+  left: 50%;
+  z-index: 5;
+  max-width: min(760px, 86vw);
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 180, 131, 0.24);
+  background: rgba(8, 10, 14, 0.76);
+  backdrop-filter: blur(16px);
+  color: #f3ede2;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  text-align: center;
+  transform: translateX(-50%);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) .workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) .left-col,
+body.avatar-immersive-active:not(.immersive-mode-active) .right-col {
+  display: none !important;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) .center-stage {
+  grid-column: 1 !important;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  animation: none !important;
+  transform: none !important;
+  isolation: auto !important;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) .stage-top-meta,
+body.avatar-immersive-active:not(.immersive-mode-active) > .hud-grid,
+body.avatar-immersive-active:not(.immersive-mode-active) > .standby-footer {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.45s ease;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) > .topbar {
+  position: relative;
+  z-index: 40;
+  opacity: 0.16;
+  transition: opacity 0.35s ease;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) > .topbar:hover,
+body.avatar-immersive-active:not(.immersive-mode-active) > .topbar:focus-within {
+  opacity: 1;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) #globeStage {
+  position: fixed;
+  z-index: 25;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: none;
+  min-height: 0;
+  padding: 58px 20px 64px;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(44, 28, 52, 0.28), rgba(6, 7, 11, 0.98) 72%);
+  animation: avatar-stage-enter 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) #globeStage::before,
+body.avatar-immersive-active:not(.immersive-mode-active) #globeStage::after,
+body.avatar-immersive-active:not(.immersive-mode-active) #globeStage .globe-crosshair,
+body.avatar-immersive-active:not(.immersive-mode-active) #globeStage .standby-indicator {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.avatar-immersive-active:not(.immersive-mode-active) #reactorCanvas {
+  width: min(92vw, 900px);
+  height: min(86dvh, 840px);
+  max-width: none;
+  max-height: none;
+  margin: 0 auto;
+}
+
+@keyframes avatar-stage-enter {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
 }

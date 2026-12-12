@@ -8,6 +8,7 @@ import {
   searchWeb,
   validatePublicWebUrl,
 } from './webTools.js';
+import { scoreAndFilterWorldLiveItems } from './worldLive.js';
 
 test('validatePublicWebUrl blocks localhost, private IPs, and non-HTTP schemes', () => {
   assert.throws(() => validatePublicWebUrl('http://localhost:3000'), /non autorisé/);
@@ -106,4 +107,21 @@ test('fetchWebpage rejects hosts resolving to private IPs and reads public HTML'
   assert.equal(page.ok, true);
   assert.equal(page.title, 'Page Publique');
   assert.match(page.excerpt, /Contenu lisible/);
+});
+
+test('scoreAndFilterWorldLiveItems excludes noise/gossip and prioritizes high-impact news', () => {
+  const now = Date.parse('2026-12-12T09:00:00Z');
+  const raw = [
+    { topic: 'all', region: 'world', title: 'Celebrity wedding photos go viral on Instagram', link: 'https://bbc.co.uk/1', publishedAt: '2026-12-12T08:45:00Z' },
+    { topic: 'sports', region: 'world', title: 'Premier League transfer gossip: club targets midfielder', link: 'https://bbc.co.uk/2', publishedAt: '2026-12-12T08:40:00Z' },
+    { topic: 'all', region: 'africa', title: 'Central Bank announces interest rate hike to curb inflation in Congo', link: 'https://bbc.co.uk/3', publishedAt: '2026-12-12T08:30:00Z' },
+    { topic: 'all', region: 'world', title: 'UN summit reaches ceasefire agreement after regional conflict talks', link: 'https://bbc.co.uk/4', publishedAt: '2026-12-12T08:20:00Z' },
+    { topic: 'all', region: 'world', title: 'United Nations summit agrees on regional conflict ceasefire deal', link: 'https://bbc.co.uk/5', publishedAt: '2026-12-12T08:10:00Z' },
+  ];
+
+  const filtered = scoreAndFilterWorldLiveItems(raw, 'all', 'world', now);
+  assert.equal(filtered.length, 2);
+  assert.deepEqual(filtered.map((item) => item.link), ['https://bbc.co.uk/4', 'https://bbc.co.uk/3']);
+  assert.ok(filtered[0].importanceScore >= filtered[1].importanceScore);
+  assert.ok(filtered[0].relevanceReason);
 });

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { hasExplicitWriteIntent } from './codeAgent.js';
+import { hasExplicitWriteIntent, runLocalCodeAgent } from './codeAgent.js';
 import {
   createProjectFile,
   getProjectScripts,
@@ -50,4 +50,28 @@ test('code writes require an explicit edit request', () => {
 test('project commands require a short-lived approval token', () => {
   assert.ok(getProjectScripts().some((script) => script.name === 'test'));
   assert.throws(() => runApprovedProjectScript('not-an-approval-token'), /autorisation a expiré/);
+});
+
+test('code assistant prioritizes cloud API when configured before local fallback', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = '';
+  globalThis.fetch = async (url) => {
+    requestedUrl = url;
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'Analyse cloud terminée.' } }] }),
+    };
+  };
+  try {
+    const result = await runLocalCodeAgent(
+      { prompt: 'Résume la structure du serveur.', history: [] },
+      { groqApiKey: 'groq-test-key', groqModel: 'openai/gpt-oss-120b' }
+    );
+    assert.equal(result.localOnly, false);
+    assert.equal(result.provider, 'groq');
+    assert.match(requestedUrl, /api\.groq\.com/);
+    assert.equal(result.reply, 'Analyse cloud terminée.');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

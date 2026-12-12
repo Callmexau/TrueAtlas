@@ -1,4 +1,4 @@
-import { isStandbyPhrase, isWakePhrase } from './wake-phrases.js';
+import { extractWakeCommand, isStandbyPhrase, isWakePhrase } from './wake-phrases.js';
 
 // Atlas Frontend Voice & HUD Controller
 
@@ -21,7 +21,11 @@ let browserSpeechRequestId = 0;
 let hudClockSnapshot = null;
 let hudClockError = '';
 let pendingMachineActionId = '';
-let machineActionTimeout = 0;
+let avatarAutoMorphTimer = 0;
+let avatarIdleStrollTimer = 0;
+let avatarSubtitleTimer = 0;
+let avatarManualHoldUntil = 0;
+let currentAvatarImmersive = false;
 let stopwatchSnapshot = { elapsedMs: 0, running: false, receivedAt: 0 };
 const timerRowElements = new Map();
 const stageIds = ['globeStage', 'chessStage', 'checkersStage', 'ticTacToeStage', 'connectFourStage', 'battleshipStage', 'minesweeperStage', 'ambienceStage', 'mediaStage', 'textChatStage'];
@@ -55,6 +59,7 @@ const state = {
   wakeRecognition: null,
   wakeCaptureStarting: false,
   wakeTriggerPending: false,
+  wakeTrailingCommand: '',
   wakeStarting: false,
   wakeStartedAt: 0,
   wakeRetryDelay: 350,
@@ -295,6 +300,11 @@ function showStage(stageId) {
   document.body.classList.toggle('immersive-mode-active', immersive);
   document.body.classList.toggle('ambience-active', stageId === 'ambienceStage');
   els.btnTextChat?.classList.toggle('active', stageId === 'textChatStage');
+  if (stageId !== 'globeStage') {
+    document.body.classList.remove('avatar-immersive-active');
+  } else if (currentAvatarImmersive) {
+    document.body.classList.add('avatar-immersive-active');
+  }
   for (const id of stageIds) {
     const stage = document.getElementById(id);
     if (!stage) continue;
@@ -311,7 +321,79 @@ function showStage(stageId) {
   }
 }
 
-function showHoloformStage() {
+function updateAvatarSubtitle(text, autoHideMs = 7000) {
+  const el = document.getElementById('avatarSubtitle');
+  if (!el) return;
+  if (!text || !currentAvatarImmersive) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = text;
+  el.classList.remove('hidden');
+  clearTimeout(avatarSubtitleTimer);
+  if (autoHideMs > 0) {
+    avatarSubtitleTimer = window.setTimeout(() => {
+      if (state.mode !== 'speaking') el.classList.add('hidden');
+    }, autoHideMs);
+  }
+}
+
+function applyAvatarVisualState({ mode = 'abstract', immersive = null, expression = 'neutral', manual = false } = {}) {
+  const allowed = new Set(['abstract', 'planet', 'face', 'walker']);
+  const nextMode = allowed.has(mode) ? mode : 'abstract';
+  const nextImmersive = immersive === null
+    ? (nextMode === 'face' || nextMode === 'walker')
+    : Boolean(immersive);
+
+  if (manual) {
+    avatarManualHoldUntil = Date.now() + 25_000;
+  }
+
+  currentAvatarImmersive = nextImmersive;
+  window.AtlasVisuals?.setVisualMode?.(nextMode);
+  window.AtlasVisuals?.setExpression?.(expression || 'neutral');
+
+  const globeVisible = !document.getElementById('globeStage')?.classList.contains('hidden');
+  document.body.classList.toggle('avatar-immersive-active', nextImmersive && globeVisible);
+  if (!nextImmersive) {
+    updateAvatarSubtitle('', 0);
+  }
+}
+
+function detectExplicitAvatarRequest(text) {
+  const norm = String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’]/g, "'");
+  if (/\b(quitte|ferme|arrete|cache|masque)\b.*\b(immersion|avatar|plein ecran)\b|\b(affiche|reviens|montre)\b.*\b(interface|tableau de bord|hud)\b/.test(norm)) {
+    return { mode: 'abstract', immersive: false, expression: 'neutral' };
+  }
+  if (/\b(montre|affiche|fais voir|mets|transforme|voir|regarde)\b.{0,30}\b(visage|portrait|buste|ta tete|ton apparence|miroir)\b|\b(ton visage|blanche neige)\b/.test(norm)) {
+    return { mode: 'face', immersive: true, expression: 'speaking' };
+  }
+  if (/\b(montre|affiche|fais voir|transforme|mets)\b.{0,30}\b(bonhomme|personnage|avatar qui marche)\b/.test(norm)) {
+    return { mode: 'walker', immersive: true, expression: 'greeting' };
+  }
+  if (/\b(affiche|montre|mets|ouvre|voir|passe|bascule|reviens)\b.*\b(planete|globe|terre|monde)\b/.test(norm)) {
+    return { mode: 'planet', immersive: false, expression: 'neutral' };
+  }
+  if (/\b(retour|retourne|reviens|affiche|montre|passe|bascule)\b.*\b(holoforme|forme abstraite)\b/.test(norm)) {
+    return { mode: 'abstract', immersive: false, expression: 'neutral' };
+  }
+  return null;
+}
+
+function showHoloformStage(mode = null, options = {}) {
+  if (mode) {
+    applyAvatarVisualState({
+      mode,
+      immersive: options.immersive,
+      expression: options.expression || 'neutral',
+      manual: Boolean(options.manual),
+    });
+  }
   showStage('globeStage');
 }
 
@@ -425,6 +507,18 @@ function setMode(mode, detail = '') {
     'aria-label',
     state.sessionActive ? 'Mettre fin à la session vocale Atlas' : 'Activer la conversation avec Atlas'
   );
+
+  // Update avatar facial/body expression smoothly without hijacking the holoform on casual turns
+  clearTimeout(avatarAutoMorphTimer);
+  clearTimeout(avatarIdleStrollTimer);
+  if (mode === 'thinking') {
+    window.AtlasVisuals?.setExpression?.('thinking');
+  } else if (mode === 'speaking') {
+    window.AtlasVisuals?.setExpression?.('speaking');
+  } else {
+    window.AtlasVisuals?.setExpression?.('neutral');
+  }
+
   syncDashboardPresence();
 }
 
@@ -434,6 +528,9 @@ function appendMessage(role, text, metaLabel = null) {
     (role === 'user' ? state.config?.userName || 'Vous' : role === 'atlas' ? 'Atlas' : role === 'tool' ? 'Outil' : 'Système');
   if (els.statusDetail && role !== 'tool') {
     els.statusDetail.textContent = `${label} : ${text}`;
+  }
+  if (currentAvatarImmersive && (role === 'atlas' || role === 'user')) {
+    updateAvatarSubtitle(role === 'user' ? `Vous : ${text}` : text, role === 'atlas' ? 9000 : 4500);
   }
   if (els.textChatLog) {
     const bubble = document.createElement('div');
@@ -495,7 +592,7 @@ function createTickerInsight(className, text) {
 
 (function initVisualSync() {
   function tick() {
-    const energy = Math.min(1, Math.max(state.micRms * 7, state.outRms * 1.4));
+    const energy = Math.min(1, Math.max(state.micRms * 10, state.outRms * 1.4));
     if (window.AtlasVisuals) {
       window.AtlasVisuals.setState(state.mode, energy);
     }
@@ -507,10 +604,10 @@ function createTickerInsight(className, text) {
         if (state.micWarned && state.micPeakRms < 0.0008) {
           els.signalDb.textContent = '⚠ MICRO MUET / NON DÉTECTÉ';
         } else {
-          els.signalDb.textContent = pct > 10 ? `VOIX CAPTÉE (${pct}%)` : `ÉCOUTE (${pct}%)`;
+          els.signalDb.textContent = pct > 8 ? `VOIX CAPTÉE (${pct}%)` : `ÉCOUTE (${pct}%)`;
         }
       } else if (state.handsFreeEnabled) {
-        els.signalDb.textContent = 'VEILLE MAINS LIBRES';
+        els.signalDb.textContent = pct > 5 ? `VOIX (${pct}%)` : `ÉCOUTE VEILLE (${pct}%)`;
       } else {
         els.signalDb.textContent = 'EN VEILLE';
       }
@@ -725,6 +822,15 @@ function showTimerNotification(message) {
 
 // ---------------- Config & Telemetry ----------------
 
+async function loadRuntimeConfig() {
+  const res = await fetch('/api/runtime', { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Impossible de charger les capacités runtime.');
+  state.config = { ...(state.config || {}), ...(data.config || {}) };
+  state.ttsVoices = data.ttsVoices || state.ttsVoices || [];
+  return state.config;
+}
+
 async function loadConfig() {
   const res = await fetch('/api/config', {
     headers: { 'X-Atlas-Security-Session': state.settingsSecurityToken },
@@ -746,7 +852,7 @@ async function loadConfig() {
   if (els.cfgMistralKey) els.cfgMistralKey.value = state.config.mistralKeyPreview || '';
   if (els.cfgMistralModel) els.cfgMistralModel.value = state.config.mistralModel || 'mistral-small-latest';
   if (els.cfgOpenRouterKey) els.cfgOpenRouterKey.value = state.config.openRouterKeyPreview || '';
-  if (els.cfgOpenRouterModel) els.cfgOpenRouterModel.value = state.config.openRouterModel || 'meta-llama/llama-3.3-70b-instruct:free';
+  if (els.cfgOpenRouterModel) els.cfgOpenRouterModel.value = state.config.openRouterModel || 'openrouter/free';
   if (els.cfgOpenAiKey) els.cfgOpenAiKey.value = state.config.openAiKeyPreview || '';
   if (els.cfgOpenAiModel) els.cfgOpenAiModel.value = state.config.openAiModel || 'gpt-4.1-mini';
   if (els.cfgAnthropicKey) els.cfgAnthropicKey.value = state.config.anthropicKeyPreview || '';
@@ -1083,6 +1189,10 @@ async function refreshWorldLive() {
     const rankedArticles = articles
       .map((article) => {
         const headline = article.title.toLowerCase();
+        const serverScore = Number(article.importanceScore);
+        if (Number.isFinite(serverScore)) {
+          return { article, score: serverScore };
+        }
         const urgency = /\b(war|attack|killed|ceasefire|election|president|minister|earthquake|crash|emergency|sanction|crisis|conflict|strike|summit|guerre|attaque|conflit|crise|séisme|élection)\b/i.test(headline) ? 4 : 0;
         const publishedTime = Date.parse(article.publishedAt || '');
         const ageHours = Number.isFinite(publishedTime) ? Math.max(0, (Date.now() - publishedTime) / 3600000) : 48;
@@ -1091,12 +1201,12 @@ async function refreshWorldLive() {
       })
       .sort((a, b) => b.score - a.score ||
         (Date.parse(b.article.publishedAt || '') || 0) - (Date.parse(a.article.publishedAt || '') || 0))
-      .slice(0, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 3 : 10);
+      .slice(0, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 3 : 8);
     const proposedStories = rankedArticles.slice(0, 2).map(({ article }) => `« ${article.title} »`);
     const firstPriority = rankedArticles[0];
-    els.worldLiveInsight.textContent = firstPriority.score >= 4
-      ? `À suivre en priorité · ${proposedStories.join(' · ')}. Sélection automatique selon l’urgence des titres et leur fraîcheur; vérifiez les sources.`
-      : `Sujet récent à surveiller · ${proposedStories.join(' · ')}. Sélection automatique selon la fraîcheur des informations; vérifiez les sources.`;
+    els.worldLiveInsight.textContent = firstPriority.score >= 5
+      ? `Essentiel prioritaire · ${proposedStories.join(' · ')}. Filtré par pertinence et impact; vérifiez les sources.`
+      : `À surveiller · ${proposedStories.join(' · ')}. Informations filtrées selon leur pertinence et fraîcheur.`;
     const cards = [
       createTickerInsight('live-insight-item', els.worldLiveInsight.textContent),
     ];
@@ -1105,11 +1215,11 @@ async function refreshWorldLive() {
       nextSeen.add(article.link);
       const card = document.createElement('article');
       card.className = 'live-item';
-      if (score >= 4) card.classList.add('priority');
+      if (score >= 5) card.classList.add('priority');
       const meta = document.createElement('div');
       meta.className = 'live-meta';
       const topic = document.createElement('span');
-      topic.textContent = labels[article.topic] || 'International';
+      topic.textContent = article.relevanceReason || labels[article.topic] || 'International';
       const source = document.createElement('span');
       source.textContent = article.source;
       meta.append(topic, source);
@@ -1123,10 +1233,10 @@ async function refreshWorldLive() {
 
       const footer = document.createElement('div');
       footer.className = 'live-footer';
-      if (score >= 4) {
+      if (score >= 5) {
         const priority = document.createElement('span');
         priority.className = 'live-priority';
-        priority.textContent = 'À SUIVRE';
+        priority.textContent = 'ESSENTIEL';
         footer.appendChild(priority);
       }
       const timestamp = document.createElement('time');
@@ -1305,7 +1415,12 @@ function connectEventsSocket() {
       } else if (msg.type === 'show_documents') {
         openDocumentsModal();
       } else if (msg.type === 'show_holoform') {
-        showHoloformStage();
+        const nextMode = ['abstract', 'planet', 'face', 'walker'].includes(msg.mode) ? msg.mode : 'abstract';
+        showHoloformStage(nextMode, {
+          immersive: msg.immersive,
+          expression: msg.expression || 'neutral',
+          manual: nextMode !== 'abstract',
+        });
       } else if (msg.type === 'emergency_stop') {
         applyEmergencyUiState(msg);
       } else if (msg.type === 'emergency_resume') {
@@ -1586,18 +1701,32 @@ function playHudBeep(high = true) {
   }
 }
 
-async function startMicCapture(onChunk) {
-  const audioConstraints = {
+async function openMicrophoneStream() {
+  const baseConstraints = {
     channelCount: 1,
     echoCancellation: true,
-    noiseSuppression: true,
+    noiseSuppression: false,
     autoGainControl: true,
   };
   if (state.selectedMicId) {
-    audioConstraints.deviceId = { exact: state.selectedMicId };
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { ...baseConstraints, deviceId: { ideal: state.selectedMicId } },
+      });
+    } catch {
+      // Fallback cleanly to default device if selected mic changed or failed
+    }
   }
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+  } catch {
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
 
-  state.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+async function startMicCapture(onChunk) {
+  stopStandbyAudioMonitor();
+  state.micStream = await openMicrophoneStream();
   await refreshMicrophones();
 
   state.captureCtx = new AudioContext();
@@ -1684,8 +1813,76 @@ function setHandsFreeDetail(detail) {
   if (!state.sessionActive && !state.wakeStarting) setMode('idle', detail);
 }
 
-function releaseWakeCapture() {
+let standbyMonitorStream = null;
+let standbyMonitorCtx = null;
+let standbyMonitorTimer = 0;
+
+function stopStandbyAudioMonitor() {
+  if (standbyMonitorTimer) {
+    clearInterval(standbyMonitorTimer);
+    standbyMonitorTimer = 0;
+  }
+  if (standbyMonitorStream) {
+    standbyMonitorStream.getTracks().forEach((t) => t.stop());
+    standbyMonitorStream = null;
+  }
+  if (standbyMonitorCtx) {
+    standbyMonitorCtx.close().catch(() => {});
+    standbyMonitorCtx = null;
+  }
   if (!state.sessionActive) state.micRms = 0;
+}
+
+async function startStandbyAudioMonitor() {
+  if (standbyMonitorTimer || state.sessionActive || !state.handsFreeEnabled) return;
+  if (!navigator.mediaDevices?.getUserMedia) return;
+
+  try {
+    standbyMonitorStream = await openMicrophoneStream();
+    standbyMonitorCtx = new AudioContext();
+    if (standbyMonitorCtx.state === 'suspended') {
+      await standbyMonitorCtx.resume();
+    }
+    const source = standbyMonitorCtx.createMediaStreamSource(standbyMonitorStream);
+    const analyser = standbyMonitorCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let voiceActiveSince = 0;
+
+    standbyMonitorTimer = window.setInterval(() => {
+      if (!state.handsFreeEnabled || state.sessionActive) {
+        stopStandbyAudioMonitor();
+        return;
+      }
+      analyser.getFloatTimeDomainData(samples);
+      let sumSq = 0;
+      for (let i = 0; i < samples.length; i++) {
+        sumSq += samples[i] * samples[i];
+      }
+      const rms = Math.sqrt(sumSq / samples.length);
+      state.micRms = rms;
+
+      // Safety net: if user speaks clearly into mic for >=450ms and SpeechRecognition hasn't woken Atlas, wake immediately
+      if (!state.wakeTriggerPending && !state.wakeStarting) {
+        if (rms > 0.012) {
+          if (!voiceActiveSince) voiceActiveSince = Date.now();
+          else if (Date.now() - voiceActiveSince >= 450) {
+            voiceActiveSince = 0;
+            triggerHandsFreeWake();
+          }
+        } else {
+          voiceActiveSince = 0;
+        }
+      }
+    }, 45);
+  } catch {
+    stopStandbyAudioMonitor();
+  }
+}
+
+function releaseWakeCapture() {
+  stopStandbyAudioMonitor();
 }
 
 function stopWakeRecognition() {
@@ -1711,19 +1908,13 @@ async function enterStandbyMode() {
   appendMessage('atlas', acknowledgement);
   pushHistory('assistant', acknowledgement);
   stopVoiceSession({ resumeHandsFree: false });
+  playHudBeep(false);
 
-  if (!state.mutedOutput) {
-    try {
-      await speakBrowser(acknowledgement);
-    } catch (error) {
-      appendMessage('system', `Confirmation vocale indisponible : ${error.message}`);
-    }
-  }
-
-  await new Promise((resolve) => window.setTimeout(resolve, 600));
+  await new Promise((resolve) => window.setTimeout(resolve, 250));
   setMode('idle', state.handsFreeEnabled
-    ? 'En veille — seuls les mots d’activation clairement reconnus me réveillent.'
+    ? 'En veille — parlez ou dites « Atlas » pour réactiver.'
     : 'En veille — réactivation par l’holoforme.');
+  applyAvatarVisualState({ mode: 'abstract', immersive: false, expression: 'neutral' });
   if (state.handsFreeEnabled) await startWakeCapture();
   collapseDashboardImmediately();
 }
@@ -1738,8 +1929,16 @@ async function handleStandbyRequest(text, { recordUser = true } = {}) {
   return true;
 }
 
-function triggerHandsFreeWake() {
-  if (!state.handsFreeEnabled || state.sessionActive || state.wakeTriggerPending || state.wakeStarting) return;
+function extractTrailingWakeCommand(text) {
+  return extractWakeCommand(text);
+}
+
+function triggerHandsFreeWake(trailingCommand = '') {
+  if (!state.handsFreeEnabled || state.sessionActive || state.wakeStarting) return;
+  if (trailingCommand) {
+    state.wakeTrailingCommand = trailingCommand;
+  }
+  if (state.wakeTriggerPending) return;
   state.wakeTriggerPending = true;
   if (state.wakeRecognition) {
     try {
@@ -1749,7 +1948,7 @@ function triggerHandsFreeWake() {
     }
     setTimeout(() => {
       if (state.wakeTriggerPending) finishHandsFreeWake();
-    }, 900);
+    }, 350);
   } else {
     finishHandsFreeWake();
   }
@@ -1757,7 +1956,9 @@ function triggerHandsFreeWake() {
 
 async function finishHandsFreeWake() {
   if (!state.wakeTriggerPending || state.wakeStarting) return;
+  const initialText = state.wakeTrailingCommand || '';
   state.wakeTriggerPending = false;
+  state.wakeTrailingCommand = '';
   state.sleeping = false;
   state.wakeStarting = true;
   state.wakeStartedAt = Date.now();
@@ -1765,10 +1966,13 @@ async function finishHandsFreeWake() {
   releaseWakeCapture();
   setMode('thinking', 'Réveil détecté — connexion...');
   playHudBeep(true);
+  if (!state.config) {
+    await loadRuntimeConfig().catch(() => {});
+  }
   const engine = state.config?.resolvedEngine || 'browser';
 
   try {
-    await startVoiceSession();
+    await startVoiceSession({ initialText });
   } catch (error) {
     appendMessage('system', `Impossible de démarrer la session vocale : ${error.message}`);
     stopVoiceSession();
@@ -1801,29 +2005,28 @@ function startWakeRecognition() {
   const rec = new SpeechRecognition();
   rec.lang = 'fr-FR';
   rec.continuous = true;
-  rec.interimResults = false;
+  rec.interimResults = true;
   state.wakeRecognition = rec;
+  state.wakeTrailingCommand = '';
 
   rec.onresult = (event) => {
     for (let i = event.resultIndex; i < event.results.length; i += 1) {
       const result = event.results[i];
-      if (result.isFinal && result[0]?.transcript
-        && isWakePhrase(result[0].transcript)) {
-        state.wakeRetryDelay = 350;
-        triggerHandsFreeWake();
-        return;
-      }
+      const transcript = result[0]?.transcript?.trim() || '';
+      if (!transcript || !isWakePhrase(transcript)) continue;
+      state.wakeRetryDelay = 350;
+      const trailing = result.isFinal ? extractTrailingWakeCommand(transcript) : '';
+      triggerHandsFreeWake(trailing);
+      return;
     }
   };
 
   rec.onerror = (event) => {
-    if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'network') {
-      if (event.error !== 'network') {
-        disableHandsFree('Reconnaissance vocale refusée; aucun mot d’activation ne peut être détecté.');
-      } else {
-        state.wakeRetryDelay = Math.min(Math.max(state.wakeRetryDelay * 2, 1000), 10000);
-        setHandsFreeDetail('Reconnaissance vocale momentanément indisponible; Atlas réessaiera automatiquement.');
-      }
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      disableHandsFree('Accès au microphone refusé dans le navigateur.');
+    } else if (event.error === 'network') {
+      state.wakeRetryDelay = Math.min(Math.max(state.wakeRetryDelay * 2, 1000), 10000);
+      setHandsFreeDetail('Écoute directe active par détection vocale.');
     }
   };
 
@@ -1851,22 +2054,18 @@ function startWakeRecognition() {
   }
 }
 
-function startWakeCapture() {
+async function startWakeCapture() {
   if (!state.handsFreeEnabled || state.sessionActive || state.mediaRecorder?.state === 'recording'
-    || state.wakeRecognition || state.wakeCaptureStarting) return;
-  if (!speechRecognitionConstructor()) {
-    disableHandsFree('Ce navigateur ne prend pas en charge la détection vocale des mots d’activation.');
-    return;
-  }
+    || state.wakeCaptureStarting) return;
 
   state.wakeCaptureStarting = true;
   try {
-    state.wakeSpeechAvailable = true;
-    if (!startWakeRecognition()) {
-      if (state.handsFreeEnabled) disableHandsFree('La détection des mots d’activation n’a pas pu démarrer.');
-      return;
+    void startStandbyAudioMonitor();
+    if (speechRecognitionConstructor() && !state.wakeRecognition) {
+      state.wakeSpeechAvailable = true;
+      startWakeRecognition();
     }
-    setHandsFreeDetail('Veille active — seuls les mots d’activation réactivent Atlas.');
+    setHandsFreeDetail('Veille active — parlez ou dites « Atlas » pour activer.');
   } catch (error) {
     disableHandsFree(`Accès au microphone impossible : ${error.message}`);
   } finally {
@@ -1932,7 +2131,7 @@ async function restoreHandsFreePreference() {
 
 // ---------------- Engine 1: Gemini Live Real-Time ----------------
 
-async function startGeminiLiveSession() {
+async function startGeminiLiveSession({ initialText = '' } = {}) {
   setMode('thinking', 'Connexion vocale en cours...');
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const liveUrl = new URL(`${proto}//${location.host}/ws/live`);
@@ -1943,11 +2142,38 @@ async function startGeminiLiveSession() {
   const ws = new WebSocket(liveUrl.toString());
   state.liveWs = ws;
   let liveSpeechPendingSince = 0;
+  let liveReady = false;
+  let fellBack = false;
+
+  const fallbackFromLive = async (reason) => {
+    if (fellBack || liveReady) return;
+    fellBack = true;
+    clearTimeout(liveSetupTimeout);
+    if (state.liveWs === ws) state.liveWs = null;
+    try { ws.close(); } catch { /* ignore */ }
+    stopMicCapture();
+    const cfg = state.config;
+    if (cfg && (cfg.hasGroqKey || cfg.hasGeminiKey || cfg.hasOpenAiKey)) {
+      appendMessage('system', `${reason} Bascule automatique sur le pipeline vocal.`);
+      await startPipelineVadSession({ initialText });
+    } else {
+      appendMessage('system', `${reason} Bascule sur l’écoute navigateur.`);
+      startBrowserSpeechSession({ initialText });
+    }
+  };
+
+  const liveSetupTimeout = window.setTimeout(() => {
+    if (!liveReady) {
+      void fallbackFromLive('La connexion temps réel met trop de temps à répondre.');
+    }
+  }, 6000);
 
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
 
     if (msg.type === 'ready') {
+      liveReady = true;
+      clearTimeout(liveSetupTimeout);
       state.sessionActive = true;
       resetConversationInactivityTimer();
       state.wakeStarting = false;
@@ -1960,23 +2186,35 @@ async function startGeminiLiveSession() {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'audio', data: arrayBufferToBase64(pcm16.buffer) }));
         }
-        if (rms > 0.025 && state.mode === 'listening') {
-          liveSpeechPendingSince = Date.now();
-        } else if (
-          liveSpeechPendingSince &&
-          Date.now() - liveSpeechPendingSince > 5000 &&
-          state.mode === 'listening'
-        ) {
+        if (rms > 0.008 && state.mode === 'listening') {
+          if (!liveSpeechPendingSince) liveSpeechPendingSince = Date.now();
+          else if (Date.now() - liveSpeechPendingSince > 4500 && !fellBack) {
+            liveSpeechPendingSince = 0;
+            fellBack = true;
+            try { ws.close(); } catch { /* ignore */ }
+            if (state.liveWs === ws) state.liveWs = null;
+            stopMicCapture();
+            const cfg = state.config;
+            if (cfg && (cfg.hasGroqKey || cfg.hasGeminiKey || cfg.hasOpenAiKey)) {
+              appendMessage('system', 'Passage instantané au pipeline vocal haute sensibilité.');
+              void startPipelineVadSession();
+            } else {
+              startBrowserSpeechSession();
+            }
+          }
+        } else if (state.mode !== 'listening') {
           liveSpeechPendingSince = 0;
-          appendMessage(
-            'system',
-            'La voix est détectée, mais aucune réponse ne revient. Vérifiez votre connexion et réessayez.'
-          );
         }
       }).catch((err) => {
         appendMessage('system', `Impossible d’accéder au micro : ${err.message}`);
         stopVoiceSession();
       });
+      if (initialText) {
+        appendMessage('user', initialText);
+        pushHistory('user', initialText);
+        setMode('thinking', 'Analyse en cours...');
+        ws.send(JSON.stringify({ type: 'text', text: initialText }));
+      }
     } else if (msg.type === 'input_transcript') {
       liveSpeechPendingSince = 0;
       resetConversationInactivityTimer();
@@ -1988,6 +2226,10 @@ async function startGeminiLiveSession() {
         return;
       }
       appendMessage('user', state.liveInputText);
+      const explicitAvatar = detectExplicitAvatarRequest(state.liveInputText);
+      if (explicitAvatar) {
+        showHoloformStage(explicitAvatar.mode, { ...explicitAvatar, manual: true });
+      }
     } else if (msg.type === 'output_transcript') {
       state.liveOutputText += msg.text;
       appendMessage('atlas', state.liveOutputText);
@@ -2007,18 +2249,29 @@ async function startGeminiLiveSession() {
     } else if (msg.type === 'tool_call') {
       appendMessage('tool', `Exécution : ${msg.name}(${JSON.stringify(msg.args)})`);
     } else if (msg.type === 'error' || (msg.type === 'closed' && msg.reason)) {
-      appendMessage('system', msg.message || msg.reason);
-      stopVoiceSession();
+      if (!liveReady) {
+        void fallbackFromLive(msg.message || msg.reason || 'Connexion temps réel indisponible.');
+      } else {
+        appendMessage('system', msg.message || msg.reason);
+        stopVoiceSession();
+      }
     }
   };
 
   ws.onerror = () => {
-    appendMessage('system', 'La connexion vocale a échoué. Réessayez dans un instant.');
-    stopVoiceSession();
+    if (!liveReady) {
+      void fallbackFromLive('La connexion vocale temps réel a échoué.');
+    } else {
+      appendMessage('system', 'La connexion vocale a échoué. Réessayez dans un instant.');
+      stopVoiceSession();
+    }
   };
 
   ws.onclose = () => {
-    if (state.sessionActive && state.config?.resolvedEngine === 'gemini-live') {
+    clearTimeout(liveSetupTimeout);
+    if (!liveReady) {
+      void fallbackFromLive('Connexion temps réel interrompue.');
+    } else if (state.sessionActive && state.config?.resolvedEngine === 'gemini-live') {
       stopVoiceSession();
     }
   };
@@ -2026,31 +2279,38 @@ async function startGeminiLiveSession() {
 
 // ---------------- Engine 2: Pipeline VAD (Groq/Gemini + Edge TTS) ----------------
 
-async function startPipelineVadSession() {
+async function startPipelineVadSession({ initialText = '' } = {}) {
   state.sessionActive = true;
+  state.wakeStarting = false;
   resetConversationInactivityTimer();
   state.vadRecording = false;
   state.vadBuffers = [];
   state.preRollBuffers = [];
-  setMode('listening', 'Écoute active — Parle quand tu es prêt');
+  setMode('listening', 'Écoute active — Parlez librement');
 
-  const SPEECH_THRESHOLD = 0.018;
-  const SILENCE_MS = 1050;
-  const MIN_SPEECH_MS = 350;
+  let noiseFloor = 0.0018;
+  const SILENCE_MS = 480;
+  const MIN_SPEECH_MS = 160;
 
   try {
     playHudBeep(true);
+    if (initialText) {
+      void sendTextTurn(initialText, { fromVoice: true });
+    }
     await startMicCapture((pcm16, rms) => {
       if (!state.sessionActive) return;
       // Pause VAD recording while Atlas is thinking or speaking
       if (state.mode === 'thinking' || state.mode === 'speaking') return;
 
       const now = Date.now();
-      if (!state.vadRecording) {
-        state.preRollBuffers.push(pcm16);
-        if (state.preRollBuffers.length > 5) state.preRollBuffers.shift();
+      const speechThreshold = Math.max(0.004, Math.min(0.014, noiseFloor * 1.9));
 
-        if (rms > SPEECH_THRESHOLD) {
+      if (!state.vadRecording) {
+        noiseFloor = noiseFloor * 0.94 + Math.min(rms, 0.015) * 0.06;
+        state.preRollBuffers.push(pcm16);
+        if (state.preRollBuffers.length > 10) state.preRollBuffers.shift();
+
+        if (rms > speechThreshold) {
           state.vadRecording = true;
           state.vadStartMs = now;
           state.vadLastSpeechMs = now;
@@ -2059,7 +2319,7 @@ async function startPipelineVadSession() {
         }
       } else {
         state.vadBuffers.push(pcm16);
-        if (rms > SPEECH_THRESHOLD) {
+        if (rms > speechThreshold * 0.85) {
           state.vadLastSpeechMs = now;
         } else if (now - state.vadLastSpeechMs >= SILENCE_MS) {
           const duration = now - state.vadStartMs;
@@ -2071,7 +2331,7 @@ async function startPipelineVadSession() {
           if (duration >= MIN_SPEECH_MS) {
             handleRecordedUtterance(recorded);
           } else {
-            els.statusDetail.textContent = 'Écoute active — Parle quand tu es prêt';
+            els.statusDetail.textContent = 'Écoute active — Parlez librement';
           }
         }
       }
@@ -2142,6 +2402,9 @@ async function handleRecordedUtterance(int16Chunks) {
         appendMessage('tool', `Outil ${t.name} → ${JSON.stringify(t.result)}`);
       }
     }
+    if (data.avatarState?.mode) {
+      showHoloformStage(data.avatarState.mode, data.avatarState);
+    }
 
     if (data.reply) {
       appendMessage('atlas', data.reply);
@@ -2166,7 +2429,7 @@ async function handleRecordedUtterance(int16Chunks) {
 
 // ---------------- Engine 3: Browser SpeechRecognition (0 clé requise) ----------------
 
-function startBrowserSpeechSession() {
+function startBrowserSpeechSession({ initialText = '' } = {}) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     appendMessage(
@@ -2177,7 +2440,11 @@ function startBrowserSpeechSession() {
   }
 
   state.sessionActive = true;
+  state.wakeStarting = false;
   resetConversationInactivityTimer();
+  if (initialText) {
+    void sendTextTurn(initialText, { fromVoice: true });
+  }
   const rec = new SpeechRecognition();
   rec.lang = 'fr-FR';
   rec.interimResults = false;
@@ -2194,7 +2461,7 @@ function startBrowserSpeechSession() {
     if (state.sessionActive && CONTINUOUS_LISTENING) {
       setTimeout(() => {
         if (state.sessionActive) startBrowserSpeechSession();
-      }, 250);
+      }, 60);
     } else {
       stopVoiceSession();
     }
@@ -2210,7 +2477,7 @@ function startBrowserSpeechSession() {
     if (ev.error === 'no-speech' && state.sessionActive && CONTINUOUS_LISTENING) {
       setTimeout(() => {
         if (state.sessionActive) startBrowserSpeechSession();
-      }, 250);
+      }, 60);
       return;
     }
     if (ev.error !== 'aborted') {
@@ -2224,14 +2491,13 @@ function startBrowserSpeechSession() {
 
 // ---------------- Session Orchestration ----------------
 
-async function startVoiceSession() {
+async function startVoiceSession(options = {}) {
+  const initialText = typeof options?.initialText === 'string' ? options.initialText.trim() : '';
   if (state.sessionActive) {
     stopVoiceSession();
     return;
   }
 
-  const wasVoiceWake = state.wakeStarting;
-  const isReturning = state.sleeping || wasVoiceWake;
   state.sleeping = false;
   openDashboard();
   if (!state.handsFreeEnabled && !state.handsFreeExplicitlyDisabled) {
@@ -2262,21 +2528,8 @@ async function startVoiceSession() {
     releaseWakeCapture();
   }
 
-  const trustedNow = getHudClockDate();
-  const hour = trustedNow
-    ? Number(new Intl.DateTimeFormat('fr-FR', {
-      hour: '2-digit',
-      hourCycle: 'h23',
-      timeZone: DEFAULT_TIME_ZONE,
-    }).format(trustedNow))
-    : null;
-  const salutation = isReturning ? 'Bon retour' : hour === null ? 'Bonjour' : hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour';
-  const userName = state.config?.userName?.trim();
-  const greeting = `${salutation}${userName ? `, ${userName}` : ''}. Je suis là et je vous écoute.`;
-  if (wasVoiceWake) {
-    appendMessage('atlas', greeting);
-    pushHistory('assistant', greeting);
-    await speakBrowser(greeting);
+  if (!state.config) {
+    await loadRuntimeConfig().catch(() => {});
   }
 
   ensurePlayContext();
@@ -2285,12 +2538,12 @@ async function startVoiceSession() {
   const engine = cfg?.resolvedEngine || 'browser';
 
   if (engine === 'gemini-live') {
-    await startGeminiLiveSession();
-  } else if (engine === 'pipeline' && (cfg.hasGroqKey || cfg.hasGeminiKey || cfg.hasOpenAiKey)) {
-    await startPipelineVadSession();
+    await startGeminiLiveSession({ initialText });
+  } else if (engine === 'pipeline' && (cfg?.hasGroqKey || cfg?.hasGeminiKey || cfg?.hasOpenAiKey)) {
+    await startPipelineVadSession({ initialText });
   } else {
     // Use browser speech whenever server-side transcription is not configured.
-    startBrowserSpeechSession();
+    startBrowserSpeechSession({ initialText });
   }
 }
 
@@ -2341,6 +2594,11 @@ async function sendTextTurn(text, { fromVoice = false } = {}) {
   if (fromVoice) resetConversationInactivityTimer();
   if (await handleStandbyRequest(clean)) return;
 
+  const explicitAvatar = detectExplicitAvatarRequest(clean);
+  if (explicitAvatar) {
+    showHoloformStage(explicitAvatar.mode, { ...explicitAvatar, manual: true });
+  }
+
   // If Gemini Live socket is already open, inject text right into the live conversation
   if (state.liveWs && state.liveWs.readyState === WebSocket.OPEN) {
     appendMessage('user', clean);
@@ -2375,6 +2633,9 @@ async function sendTextTurn(text, { fromVoice = false } = {}) {
       for (const t of data.toolsUsed) {
         appendMessage('tool', `Outil ${t.name} → ${JSON.stringify(t.result)}`);
       }
+    }
+    if (data.avatarState?.mode) {
+      showHoloformStage(data.avatarState.mode, data.avatarState);
     }
 
     if (data.reply) {
@@ -2436,9 +2697,11 @@ async function refreshCodeContext() {
     if (!scriptsResponse.ok) throw new Error(scripts.error || 'Scripts du projet indisponibles.');
 
     els.codeWorkspaceLabel.textContent = `Projet autorisé : ${status.workspace.name} · ${status.workspace.root}`;
-    els.codeStatus.textContent = status.available
-      ? `${status.model} est prêt. L’analyse reste sur cette machine.`
-      : `Modèle local ${status.model} indisponible. Télécharge-le avec « ollama pull ${status.model} » puis rouvre l’atelier.`;
+    els.codeStatus.textContent = status.cloudAvailable
+      ? `API cloud (${status.model}) prête · Ollama (${status.localModel || 'qwen2.5-coder:3b'}) en secours.`
+      : status.ollamaAvailable
+        ? `Mode local de secours : ${status.localModel || status.model} est prêt.`
+        : `Aucune API cloud configurée et modèle local ${status.localModel || status.model} indisponible.`;
 
     els.codeScripts.replaceChildren();
     if (!scripts.scripts.length) {
@@ -2471,7 +2734,7 @@ async function submitCodeRequest(event) {
   renderCodeMessage('user', prompt);
   els.codePrompt.value = '';
   els.btnCodeSubmit.disabled = true;
-  els.codeStatus.textContent = 'Analyse locale en cours…';
+  els.codeStatus.textContent = 'Analyse en cours…';
 
   try {
     const response = await fetch('/api/code/chat', {
@@ -2480,12 +2743,12 @@ async function submitCodeRequest(event) {
       body: JSON.stringify({ prompt, history }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'L’assistant de code local a échoué.');
+    if (!response.ok) throw new Error(data.error || 'L’assistant de code a échoué.');
     renderCodeMessage('assistant', data.reply, data.filesChanged || []);
     codeHistory.push({ role: 'assistant', content: data.reply });
     els.codeStatus.textContent = data.localOnly
-      ? 'Réponse produite localement par Ollama.'
-      : 'Réponse reçue.';
+      ? 'Réponse produite en mode secours local (Ollama).'
+      : `Réponse produite via API (${data.model || 'cloud'}).`;
   } catch (error) {
     renderCodeMessage('system', error.message);
     els.codeStatus.textContent = error.message;
@@ -2653,7 +2916,7 @@ async function analyzeCurrentImage() {
   }
   els.btnAnalyzeMedia.disabled = true;
   els.mediaAnalysisResult.classList.remove('hidden');
-  els.mediaAnalysisResult.textContent = 'Analyse sur cet ordinateur…';
+  els.mediaAnalysisResult.textContent = 'Analyse en cours…';
   try {
     const imageBase64 = await encodeFileAsBase64(selectedMediaFile);
     const result = await requestToolApi('/api/media/analyze', {
@@ -2666,7 +2929,9 @@ async function analyzeCurrentImage() {
       }),
     });
     els.mediaAnalysisResult.textContent = result.answer;
-    els.mediaStatus.textContent = `Analyse locale terminée · ${result.model}.`;
+    els.mediaStatus.textContent = result.localOnly
+      ? `Analyse locale de secours terminée · ${result.model}.`
+      : `Analyse API terminée · ${result.model}.`;
   } catch (error) {
     els.mediaAnalysisResult.textContent = '';
     els.mediaAnalysisResult.classList.add('hidden');
@@ -2699,7 +2964,7 @@ function updateDocumentEditor() {
   const isWord = els.documentKind.value === 'word';
   els.wordEditor.classList.toggle('hidden', !isWord);
   els.excelEditor.classList.toggle('hidden', isWord);
-  els.btnGenerateDocumentDraft.textContent = isWord ? 'Générer le brouillon Word local' : 'Générer le tableau Excel local';
+  els.btnGenerateDocumentDraft.textContent = isWord ? 'Générer le brouillon Word' : 'Générer le tableau Excel';
   els.btnExportDocument.textContent = isWord ? 'Télécharger le Word' : 'Télécharger l’Excel';
 }
 
@@ -2711,7 +2976,7 @@ async function generateDocumentDraft() {
     return;
   }
   els.btnGenerateDocumentDraft.disabled = true;
-  els.documentsStatus.textContent = 'Génération locale en cours…';
+  els.documentsStatus.textContent = 'Génération en cours…';
   try {
     const draft = await requestToolApi('/api/documents/draft', {
       method: 'POST',
@@ -2726,9 +2991,11 @@ async function generateDocumentDraft() {
         els.documentTitle.value = draft.sheetName;
       }
     }
-    els.documentsStatus.textContent = `Brouillon créé sur cet ordinateur avec ${draft.model}. Relisez-le avant export.`;
+    els.documentsStatus.textContent = draft.localOnly
+      ? `Brouillon créé en mode secours local avec ${draft.model}. Relisez-le avant export.`
+      : `Brouillon créé via API (${draft.model}). Relisez-le avant export.`;
   } catch (error) {
-    els.documentsStatus.textContent = `Brouillon local indisponible : ${error.message}`;
+    els.documentsStatus.textContent = `Génération indisponible : ${error.message}`;
   } finally {
     els.btnGenerateDocumentDraft.disabled = false;
   }
@@ -2907,34 +3174,124 @@ function secureRandomIndex(maxExclusive) {
   return sample[0] % maxExclusive;
 }
 
-function renderDieFace(value) {
-  const pipsByValue = {
-    1: [4],
-    2: [2, 6],
-    3: [2, 4, 6],
-    4: [0, 2, 6, 8],
-    5: [0, 2, 4, 6, 8],
-    6: [0, 2, 3, 5, 6, 8],
-  };
-  const visiblePips = new Set(pipsByValue[value]);
-  els.dieVisual.replaceChildren(...Array.from({ length: 9 }, (_, index) => {
-    const pip = document.createElement('span');
-    pip.className = 'die-pip';
-    if (visiblePips.has(index)) pip.classList.add('is-visible');
-    return pip;
-  }));
-  els.dieVisual.dataset.value = String(value);
+const DIE_PIPS_BY_VALUE = {
+  1: [4],
+  2: [2, 6],
+  3: [2, 4, 6],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
+};
+
+// Euler angles that bring each face straight toward the camera (+Z)
+const DIE_REST_ROTATION = {
+  1: { x: -12, y: 14 },
+  2: { x: -10, y: -90 },
+  3: { x: -90, y: 12 },
+  4: { x: 90, y: -12 },
+  5: { x: -10, y: 90 },
+  6: { x: -12, y: 180 },
+};
+
+let currentDieRot = { x: -12, y: 14, z: 0 };
+let currentCoinAngle = 0;
+
+function ensureDieCubeBuilt() {
+  if (!els.dieVisual || els.dieVisual.dataset.built === '1') return;
+  const faces = [];
+  for (let faceVal = 1; faceVal <= 6; faceVal += 1) {
+    const faceEl = document.createElement('div');
+    faceEl.className = `die-face die-face-${faceVal}`;
+    const visible = new Set(DIE_PIPS_BY_VALUE[faceVal]);
+    for (let i = 0; i < 9; i += 1) {
+      const pip = document.createElement('span');
+      pip.className = 'die-pip';
+      if (visible.has(i)) pip.classList.add('is-visible');
+      faceEl.appendChild(pip);
+    }
+    faces.push(faceEl);
+  }
+  els.dieVisual.replaceChildren(...faces);
+  els.dieVisual.dataset.built = '1';
 }
 
-function waitForAnimation(element, fallbackMs = 2600) {
+function renderDieFace(value) {
+  ensureDieCubeBuilt();
+  const rest = DIE_REST_ROTATION[value] || DIE_REST_ROTATION[1];
+  currentDieRot = { x: rest.x, y: rest.y, z: 0 };
+  if (els.dieVisual) {
+    els.dieVisual.style.transform = `translate3d(0px, 0px, 0px) rotateX(${rest.x}deg) rotateY(${rest.y}deg) rotateZ(0deg)`;
+    els.dieVisual.dataset.value = String(value);
+  }
+  const shadow = document.getElementById('dieShadow');
+  if (shadow) {
+    shadow.style.transform = 'translateX(-50%) scale(1)';
+    shadow.style.opacity = '0.72';
+  }
+}
+
+function animateDieThrow(targetValue) {
+  ensureDieCubeBuilt();
+  const shadow = document.getElementById('dieShadow');
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    renderDieFace(targetValue);
+    return Promise.resolve();
+  }
+
+  const startRot = { ...currentDieRot };
+  const targetRest = DIE_REST_ROTATION[targetValue] || DIE_REST_ROTATION[1];
+  const endRot = {
+    x: targetRest.x + (3 + secureRandomIndex(2)) * 360,
+    y: targetRest.y + (3 + secureRandomIndex(2)) * 360,
+    z: (2 + secureRandomIndex(2)) * 360,
+  };
+  const throwDirX = secureRandomIndex(2) === 0 ? -1 : 1;
+  const durationMs = 1900;
+
   return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(fallback);
-      element.removeEventListener('animationend', finish);
-      resolve();
+    const startTime = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const easeOut = 1 - Math.pow(1 - t, 3);
+
+      // Multi-bounce vertical arc
+      let lift = 0;
+      if (t < 0.48) {
+        const u = t / 0.48;
+        lift = Math.sin(u * Math.PI) * 58;
+      } else if (t < 0.78) {
+        const u = (t - 0.48) / 0.30;
+        lift = Math.sin(u * Math.PI) * 22;
+      } else if (t < 0.93) {
+        const u = (t - 0.78) / 0.15;
+        lift = Math.sin(u * Math.PI) * 7;
+      }
+
+      const tx = Math.sin(t * Math.PI) * 24 * throwDirX * (1 - t);
+      const tz = Math.sin(t * Math.PI) * 34;
+      const rx = startRot.x + (endRot.x - startRot.x) * easeOut;
+      const ry = startRot.y + (endRot.y - startRot.y) * easeOut;
+      const rz = startRot.z + (endRot.z - startRot.z) * easeOut;
+
+      els.dieVisual.style.transform =
+        `translate3d(${tx.toFixed(1)}px, ${(-lift).toFixed(1)}px, ${tz.toFixed(1)}px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) rotateZ(${rz.toFixed(1)}deg)`;
+
+      if (shadow) {
+        const heightNorm = Math.min(1, lift / 58);
+        const sScale = 1 - heightNorm * 0.45;
+        const sOp = 0.75 - heightNorm * 0.45;
+        shadow.style.transform = `translateX(calc(-50% + ${tx.toFixed(1)}px)) scale(${sScale.toFixed(2)})`;
+        shadow.style.opacity = sOp.toFixed(2);
+      }
+
+      if (t < 1) {
+        requestAnimationFrame(step);
+      } else {
+        renderDieFace(targetValue);
+        resolve();
+      }
     };
-    const fallback = window.setTimeout(finish, fallbackMs);
-    element.addEventListener('animationend', finish, { once: true });
+    requestAnimationFrame(step);
   });
 }
 
@@ -2946,14 +3303,9 @@ async function rollDie(requestedValue) {
     if (!Number.isInteger(value) || value < 1 || value > 6) {
       throw new Error('Le résultat du dé doit être compris entre 1 et 6.');
     }
-    els.dieStatus.textContent = 'Le dé roule…';
+    els.dieStatus.textContent = 'Lancer du dé en 3D…';
     els.dieResult.textContent = '…';
-    els.dieVisual.classList.remove('is-rolling');
-    void els.dieVisual.offsetWidth;
-    els.dieVisual.classList.add('is-rolling');
-    await waitForAnimation(els.dieVisual);
-    els.dieVisual.classList.remove('is-rolling');
-    renderDieFace(value);
+    await animateDieThrow(value);
     els.dieResult.textContent = `Résultat : ${value}`;
     els.dieStatus.textContent = 'Lancer terminé.';
     resetToolsAutoClose();
@@ -2962,6 +3314,71 @@ async function rollDie(requestedValue) {
   } finally {
     els.btnRollDie.disabled = false;
   }
+}
+
+function animateCoinToss(result) {
+  const shadow = document.getElementById('coinShadow');
+  const targetMod = result === 'face' ? 180 : 0;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    currentCoinAngle = targetMod;
+    els.coinVisual.style.transform = `rotateX(10deg) rotateY(${targetMod}deg)`;
+    return Promise.resolve();
+  }
+
+  const baseAngle = currentCoinAngle % 360;
+  const deltaToTarget = ((targetMod - baseAngle) % 360 + 360) % 360;
+  const fullFlips = (5 + secureRandomIndex(2)) * 360;
+  const endAngle = baseAngle + fullFlips + deltaToTarget;
+  const durationMs = 2050;
+
+  return new Promise((resolve) => {
+    const startTime = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const easeOut = 1 - Math.pow(1 - t, 3);
+
+      let lift = 0;
+      if (t < 0.72) {
+        const u = t / 0.72;
+        lift = Math.sin(u * Math.PI) * 64;
+      } else if (t < 0.92) {
+        const u = (t - 0.72) / 0.20;
+        lift = Math.sin(u * Math.PI) * 14;
+      }
+
+      const ry = baseAngle + (endAngle - baseAngle) * easeOut;
+      const rx = 10 + Math.sin(t * Math.PI * 5) * 18 * (1 - t);
+      const rz = Math.sin(t * Math.PI * 3) * 14 * (1 - t);
+      const tz = Math.sin(t * Math.PI) * 42;
+      const sheenX = `${Math.sin(t * Math.PI * 6) * 45}%`;
+
+      els.coinVisual.style.setProperty('--coin-sheen-x', sheenX);
+      els.coinVisual.style.transform =
+        `translate3d(0px, ${(-lift).toFixed(1)}px, ${tz.toFixed(1)}px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) rotateZ(${rz.toFixed(1)}deg)`;
+
+      if (shadow) {
+        const heightNorm = Math.min(1, lift / 64);
+        const sScale = 1 - heightNorm * 0.45;
+        const sOp = 0.75 - heightNorm * 0.45;
+        shadow.style.transform = `translateX(-50%) scale(${sScale.toFixed(2)})`;
+        shadow.style.opacity = sOp.toFixed(2);
+      }
+
+      if (t < 1) {
+        requestAnimationFrame(step);
+      } else {
+        currentCoinAngle = targetMod;
+        els.coinVisual.style.setProperty('--coin-sheen-x', '-22%');
+        els.coinVisual.style.transform = `rotateX(10deg) rotateY(${targetMod}deg)`;
+        if (shadow) {
+          shadow.style.transform = 'translateX(-50%) scale(1)';
+          shadow.style.opacity = '0.72';
+        }
+        resolve();
+      }
+    };
+    requestAnimationFrame(step);
+  });
 }
 
 async function flipCoin(requestedResult) {
@@ -2974,17 +3391,9 @@ async function flipCoin(requestedResult) {
     if (!['pile', 'face'].includes(result)) {
       throw new Error('Le résultat doit être pile ou face.');
     }
-    const startAngle = els.coinVisual.dataset.result === 'face' ? 180 : 0;
-    const endAngle = 1800 + (result === 'face' ? 180 : 0);
-    els.coinStatus.textContent = 'La pièce tourne…';
+    els.coinStatus.textContent = 'La pièce sculptée tournoie en 3D…';
     els.coinResult.textContent = '…';
-    els.coinVisual.style.setProperty('--coin-start-angle', `${startAngle}deg`);
-    els.coinVisual.style.setProperty('--coin-end-angle', `${endAngle}deg`);
-    els.coinVisual.classList.remove('is-flipping');
-    void els.coinVisual.offsetWidth;
-    els.coinVisual.classList.add('is-flipping');
-    await waitForAnimation(els.coinVisual);
-    els.coinVisual.classList.remove('is-flipping');
+    await animateCoinToss(result);
     els.coinVisual.dataset.result = result;
     els.coinVisual.style.setProperty('--coin-rest-angle', result === 'face' ? '180deg' : '0deg');
     const label = result === 'pile' ? 'Pile' : 'Face';
@@ -3247,14 +3656,34 @@ function stopVoiceRecording() {
 // ---------------- Event Listeners ----------------
 
 if (els.globeStage) {
-  els.globeStage.addEventListener('click', startVoiceSession);
+  els.globeStage.addEventListener('click', () => {
+    window.AtlasVisuals?.triggerReaction?.('greet');
+    startVoiceSession();
+  });
+  els.globeStage.addEventListener('pointermove', (event) => {
+    const rect = els.globeStage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+    window.AtlasVisuals?.setPointer?.(nx, ny, true);
+  });
+  els.globeStage.addEventListener('pointerleave', () => {
+    window.AtlasVisuals?.setPointer?.(0, 0, false);
+  });
   els.globeStage.addEventListener('keydown', (event) => {
     if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
       event.preventDefault();
+      window.AtlasVisuals?.triggerReaction?.('greet');
       startVoiceSession();
     }
   });
 }
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && currentAvatarImmersive) {
+    applyAvatarVisualState({ mode: 'abstract', immersive: false, expression: 'neutral', manual: true });
+  }
+});
 
 for (const eventName of ['pointerdown', 'focusin', 'keydown']) {
   document.addEventListener(eventName, () => {
@@ -3811,6 +4240,7 @@ function setupPlanner() {
   setupWorldLive();
   window.AtlasChess?.refresh();
   window.AtlasCheckers?.refresh();
+  await loadRuntimeConfig().catch(() => {});
   await restoreHandsFreePreference();
   startDeviceWeather();
   await refreshPlanner();

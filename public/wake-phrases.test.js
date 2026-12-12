@@ -27,6 +27,7 @@ test('all configured spoken wake phrases are recognized', () => {
 test('a wake phrase can lead a clearly addressed spoken request', () => {
   assert.equal(isWakePhrase('Bonjour Atlas, quelle heure est-il ?'), true);
   assert.equal(isWakePhrase('Atlas, ouvre le calendrier'), true);
+  assert.equal(isWakePhrase('Atlas ouvre le calendrier'), true);
   assert.equal(isWakePhrase('Lumo! Allume la lumière'), true);
   assert.equal(isWakePhrase('Hey Atlas, ouvre le minuteur'), true);
 });
@@ -36,7 +37,6 @@ test('wake phrase matching ignores ambient mentions', () => {
   assert.equal(isWakePhrase('bonjour'), false);
   assert.equal(isWakePhrase('J’ai entendu Atlas hier'), false);
   assert.equal(isWakePhrase('Lumo est un personnage'), false);
-  assert.equal(isWakePhrase('Atlas ouvre le calendrier'), false);
   assert.equal(isWakePhrase('La radio a dit hey Atlas hier'), false);
 });
 

@@ -22,14 +22,14 @@ const DEFAULT_CONFIG = {
   llmProvider: 'auto', // 'auto' | 'groq' | 'mistral' | 'gemini' | 'openrouter' | 'openai' | 'anthropic'
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiLiveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
-  geminiTextModel: process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash',
+  geminiTextModel: process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash',
   geminiVoice: 'Charon',
   groqApiKey: process.env.GROQ_API_KEY || '',
   groqModel: 'openai/gpt-oss-120b',
   mistralApiKey: process.env.MISTRAL_API_KEY || '',
   mistralModel: process.env.MISTRAL_MODEL || 'mistral-small-latest',
   openRouterApiKey: process.env.OPENROUTER_API_KEY || '',
-  openRouterModel: process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.3-70b-instruct:free',
+  openRouterModel: process.env.OPENROUTER_MODEL || 'openrouter/free',
   openAiApiKey: process.env.OPENAI_API_KEY || '',
   openAiModel: process.env.OPENAI_MODEL || 'gpt-4.1-mini',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
@@ -76,9 +76,15 @@ export function loadConfig() {
   if (merged.userName === 'Commandant' || merged.userName === 'Monsieur') {
     merged.userName = '';
   }
-  // Migrate deprecated Groq default model if still saved
+  // Migrate deprecated model defaults if still saved
   if (merged.groqModel === 'llama-3.3-70b-versatile') {
     merged.groqModel = 'openai/gpt-oss-120b';
+  }
+  if (merged.geminiTextModel === 'gemini-2.5-flash') {
+    merged.geminiTextModel = 'gemini-3.5-flash';
+  }
+  if (merged.openRouterModel === 'meta-llama/llama-3.3-70b-instruct:free') {
+    merged.openRouterModel = 'openrouter/free';
   }
   // Env vars take precedence only when saved value is empty
   if (!merged.geminiApiKey && process.env.GEMINI_API_KEY) merged.geminiApiKey = process.env.GEMINI_API_KEY;
@@ -202,6 +208,32 @@ export function getPublicConfig() {
     ballDontLieKeyPreview: maskKey(cfg.ballDontLieApiKey),
     ttsVoice: cfg.ttsVoice,
     userName: cfg.userName,
+    city: cfg.city,
+  };
+}
+
+export function getRuntimeCapabilities() {
+  const cfg = loadConfig();
+  return {
+    serverVersion: '1.2.0',
+    engine: cfg.engine,
+    llmProvider: cfg.llmProvider,
+    resolvedEngine: resolveEngine(cfg),
+    hasGeminiKey: Boolean(cfg.geminiApiKey),
+    geminiLiveModel: cfg.geminiLiveModel,
+    geminiTextModel: cfg.geminiTextModel,
+    geminiVoice: cfg.geminiVoice,
+    hasGroqKey: Boolean(cfg.groqApiKey),
+    groqModel: cfg.groqModel,
+    hasMistralKey: Boolean(cfg.mistralApiKey),
+    mistralModel: cfg.mistralModel,
+    hasOpenRouterKey: Boolean(cfg.openRouterApiKey),
+    openRouterModel: cfg.openRouterModel,
+    hasOpenAiKey: Boolean(cfg.openAiApiKey),
+    openAiModel: cfg.openAiModel,
+    hasAnthropicKey: Boolean(cfg.anthropicApiKey),
+    anthropicModel: cfg.anthropicModel,
+    ttsVoice: cfg.ttsVoice,
     city: cfg.city,
   };
 }

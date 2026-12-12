@@ -179,6 +179,7 @@
         <div class="globe-crosshair tr"></div>
         <div class="globe-crosshair bl"></div>
         <div class="globe-crosshair br"></div>
+        <div class="avatar-subtitle hidden" id="avatarSubtitle" aria-live="polite"></div>
         <div class="standby-indicator" aria-hidden="true">
           <span class="standby-pulse"></span>
           <span id="standbyStatus">ATLAS · EN VEILLE</span>
@@ -542,8 +543,9 @@
         <section class="tool-card randomizer-card" data-tool-section="dice" aria-labelledby="diceTitle">
           <h3 id="diceTitle">DÉ À 6 FACES</h3>
           <div class="dice-stage" aria-hidden="true">
-            <div class="die-visual" id="dieVisual"></div>
             <span class="randomizer-orbit"></span>
+            <span class="throw-shadow die-shadow" id="dieShadow"></span>
+            <div class="die-cube" id="dieVisual" data-value="1"></div>
           </div>
           <output class="randomizer-result" id="dieResult" aria-live="polite">—</output>
           <p class="tool-status" id="dieStatus" role="status" aria-live="polite">Prêt à lancer.</p>
@@ -553,11 +555,79 @@
         <section class="tool-card randomizer-card" data-tool-section="coin" aria-labelledby="coinTitle">
           <h3 id="coinTitle">PILE OU FACE</h3>
           <div class="coin-stage" aria-hidden="true">
-            <div class="coin-visual" id="coinVisual" data-result="pile">
-              <span class="coin-side coin-front">PILE</span>
-              <span class="coin-side coin-back">FACE</span>
-            </div>
             <span class="randomizer-orbit"></span>
+            <span class="throw-shadow coin-shadow" id="coinShadow"></span>
+            <div class="coin-visual" id="coinVisual" data-result="pile">
+              <span class="coin-edge-layer edge-n3"></span>
+              <span class="coin-edge-layer edge-n2"></span>
+              <span class="coin-edge-layer edge-n1"></span>
+              <span class="coin-edge-layer edge-0"></span>
+              <span class="coin-edge-layer edge-p1"></span>
+              <span class="coin-edge-layer edge-p2"></span>
+              <span class="coin-edge-layer edge-p3"></span>
+              <div class="coin-side coin-front">
+                <svg class="coin-relief-svg" viewBox="0 0 120 120" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="coinGoldFront" cx="34%" cy="28%" r="72%">
+                      <stop offset="0%" stop-color="#fff0bd" />
+                      <stop offset="32%" stop-color="#d8ab4e" />
+                      <stop offset="72%" stop-color="#9e7023" />
+                      <stop offset="100%" stop-color="#5d3c0e" />
+                    </radialGradient>
+                    <linearGradient id="coinSculptFront" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#ffefb8" />
+                      <stop offset="55%" stop-color="#c69334" />
+                      <stop offset="100%" stop-color="#613f10" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="60" cy="60" r="57" fill="url(#coinGoldFront)" stroke="#4c300a" stroke-width="2" />
+                  <circle cx="60" cy="60" r="52" fill="none" stroke="#f7df94" stroke-width="1.2" stroke-dasharray="2.2 2.4" opacity="0.82" />
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="#5a390d" stroke-width="1.4" opacity="0.7" />
+                  <circle cx="60" cy="60" r="44.5" fill="none" stroke="#ffeab0" stroke-width="0.7" opacity="0.45" />
+                  <!-- Classical sculpted laurel wreath -->
+                  <g fill="url(#coinSculptFront)" stroke="#4e300b" stroke-width="0.55" opacity="0.92">
+                    <path d="M30 78 C24 64 25 46 35 34 C33 48 33 63 38 75 Z" />
+                    <path d="M90 78 C96 64 95 46 85 34 C87 48 87 63 82 75 Z" />
+                    <ellipse cx="29" cy="62" rx="4.2" ry="2.2" transform="rotate(-38 29 62)" />
+                    <ellipse cx="29" cy="51" rx="4.2" ry="2.2" transform="rotate(-20 29 51)" />
+                    <ellipse cx="33" cy="40" rx="4.2" ry="2.2" transform="rotate(10 33 40)" />
+                    <ellipse cx="91" cy="62" rx="4.2" ry="2.2" transform="rotate(38 91 62)" />
+                    <ellipse cx="91" cy="51" rx="4.2" ry="2.2" transform="rotate(20 91 51)" />
+                    <ellipse cx="87" cy="40" rx="4.2" ry="2.2" transform="rotate(-10 87 40)" />
+                  </g>
+                  <!-- Engraved classical profile bust in relief -->
+                  <path d="M51 81 L53 70 C47 68 45 62 46 54 C46 42 54 34 64 35 C72 36 76 42 75 50 L79 54 L75 57 L75 61 L72 63 L73 67 C71 70 67 71 65 71 L68 81 Z"
+                    fill="#3f2708" opacity="0.5" transform="translate(1.4,1.6)" />
+                  <path d="M51 81 L53 70 C47 68 45 62 46 54 C46 42 54 34 64 35 C72 36 76 42 75 50 L79 54 L75 57 L75 61 L72 63 L73 67 C71 70 67 71 65 71 L68 81 Z"
+                    fill="url(#coinSculptFront)" stroke="#5b3a0e" stroke-width="0.9" />
+                  <path d="M51 42 C57 38 66 38 71 42" fill="none" stroke="#fff3c7" stroke-width="1.2" opacity="0.8" />
+                  <text x="60" y="25" text-anchor="middle" fill="#462b08" font-size="8.2" font-weight="700" letter-spacing="2.2" font-family="Georgia, serif">PILE</text>
+                  <text x="60" y="96" text-anchor="middle" fill="#462b08" font-size="6.4" font-weight="700" letter-spacing="1.6" font-family="Georgia, serif">ATLAS · MMXXVI</text>
+                </svg>
+              </div>
+              <div class="coin-side coin-back">
+                <svg class="coin-relief-svg" viewBox="0 0 120 120" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="coinGoldBack" cx="34%" cy="28%" r="72%">
+                      <stop offset="0%" stop-color="#fce9b0" />
+                      <stop offset="35%" stop-color="#c9963a" />
+                      <stop offset="75%" stop-color="#8b5f1c" />
+                      <stop offset="100%" stop-color="#4c300a" />
+                    </radialGradient>
+                  </defs>
+                  <circle cx="60" cy="60" r="57" fill="url(#coinGoldBack)" stroke="#432907" stroke-width="2" />
+                  <circle cx="60" cy="60" r="52" fill="none" stroke="#f5db8c" stroke-width="1.2" stroke-dasharray="2.2 2.4" opacity="0.8" />
+                  <circle cx="60" cy="60" r="45" fill="none" stroke="#4d3009" stroke-width="1.4" opacity="0.72" />
+                  <!-- Sculpted antique compass rose & crest -->
+                  <polygon points="60,30 65,54 89,60 65,66 60,90 55,66 31,60 55,54" fill="#3b2306" opacity="0.48" transform="translate(1.3,1.5)" />
+                  <polygon points="60,30 65,54 89,60 65,66 60,90 55,66 31,60 55,54" fill="url(#coinSculptFront)" stroke="#55350c" stroke-width="0.9" />
+                  <polygon points="60,41 63,57 79,60 63,63 60,79 57,63 41,60 57,57" fill="none" stroke="#ffefb8" stroke-width="0.8" opacity="0.7" />
+                  <circle cx="60" cy="60" r="6.5" fill="url(#coinSculptFront)" stroke="#4c300a" stroke-width="1" />
+                  <text x="60" y="25" text-anchor="middle" fill="#412707" font-size="8.2" font-weight="700" letter-spacing="2.2" font-family="Georgia, serif">FACE</text>
+                  <text x="60" y="96" text-anchor="middle" fill="#412707" font-size="6.4" font-weight="700" letter-spacing="1.6" font-family="Georgia, serif">FORTUNA · I</text>
+                </svg>
+              </div>
+            </div>
           </div>
           <output class="randomizer-result" id="coinResult" aria-live="polite">—</output>
           <p class="tool-status" id="coinStatus" role="status" aria-live="polite">Prête à lancer.</p>
@@ -786,7 +856,7 @@
             </label>
             <label>
               <span>Modèle OpenRouter</span>
-              <input type="text" id="cfgOpenRouterModel" placeholder="meta-llama/llama-3.3-70b-instruct:free" />
+              <input type="text" id="cfgOpenRouterModel" placeholder="openrouter/free" />
             </label>
           </div>
         </div>

@@ -19,13 +19,106 @@ const TOPIC_FEEDS = {
 };
 
 const TOPIC_MATCHERS = {
-  politics: /\b(politic|election|vote|government|president|minister|diplomat|parliament|diplomacy|foreign affairs|leader|summit)\b/i,
-  conflicts: /\b(war|conflict|attack|strike|ceasefire|troops|army|missile|killed|fighting|bomb|invasion|hostage)\b/i,
-  economy: /\b(econom|market|business|trade|inflation|finance|bank|company|companies|stocks|jobs|growth|tariff)\b/i,
-  science: /\b(science|technology|tech|AI|artificial intelligence|research|scientist|discovery|space|robot|climate)\b/i,
-  health: /\b(health|medical|hospital|disease|virus|vaccine|doctor|climate|environment|pollution|wildlife)\b/i,
-  sports: /\b(sport|football|rugby|tennis|cricket|basketball|athlete|championship|tournament|Olympic|Formula 1)\b/i,
+  politics: /\b(politic|election|vote|government|president|minister|diplomat|parliament|diplomacy|foreign affairs|leader|summit|treaty|sanction)\b/i,
+  conflicts: /\b(war|conflict|attack|strike|ceasefire|troops|army|missile|killed|fighting|bomb|invasion|hostage|coup|security|terror)\b/i,
+  economy: /\b(econom|market|business|trade|inflation|finance|bank|central bank|interest rate|imf|world bank|gdp|recession|oil|energy|tariff|debt)\b/i,
+  science: /\b(science|technology|tech|AI|artificial intelligence|research|scientist|discovery|space|satellite|quantum|cyber|climate|renewable)\b/i,
+  health: /\b(health|medical|hospital|disease|virus|vaccine|pandemic|outbreak|who|climate|environment|drought|flood|famine)\b/i,
+  sports: /\b(sport|football|world cup|champions league|olympic|afcon|can|nba|formula 1|championship|final)\b/i,
 };
+
+const NOISE_TITLE_RE = /\b(celebrity|kardashian|taylor swift|oscars|grammys|box office|netflix|disney|eurovision|royal family|meghan|harry|love island|strictly|quiz:|horoscope|review:|recipe|fashion week|transfer gossip|rumours|gossip|watch live|in pictures:|your photos|podcast:|newsletter|crossword|sudoku|viral video|tiktok|instagram|dating|wedding)\b/i;
+
+const SIGNAL_RULES = [
+  { label: 'Crise & Sécurité', score: 5, re: /\b(war|conflict|attack|strike|ceasefire|missile|invasion|hostage|coup|earthquake|tsunami|hurricane|flood|famine|emergency|cyberattack|sanction)\b/i },
+  { label: 'Géopolitique', score: 4, re: /\b(president|prime minister|government|parliament|election|summit|treaty|diplom|united nations|\bun\b|\bnato\b|african union|ambassador|referendum)\b/i },
+  { label: 'Afrique & Congo', score: 4, re: /\b(africa|african|congo|brazzaville|kinshasa|\bdrc\b|\brdc\b|central africa|cemac|sahel|cameroon|gabon|angola|rwanda|kenya|nigeria|south africa)\b/i },
+  { label: 'Économie & Marchés', score: 4, re: /\b(econom|inflation|interest rate|central bank|\bimf\b|world bank|recession|\bgdp\b|tariff|oil|energy|currency|budget|debt|trade deal)\b/i },
+  { label: 'Sciences & Tech', score: 4, re: /\b(artificial intelligence|\bai\b|breakthrough|semiconductor|quantum|cybersecurity|space|satellite|nuclear|fusion|climate|emissions)\b/i },
+  { label: 'Santé & Climat', score: 4, re: /\b(outbreak|pandemic|vaccine|who|epidemic|disease|drought|wildfire|heatwave|climate change)\b/i },
+];
+
+const STOP_WORDS = new Set(['after', 'about', 'against', 'amid', 'before', 'between', 'could', 'during', 'from', 'have', 'into', 'more', 'over', 'says', 'said', 'than', 'that', 'their', 'they', 'this', 'under', 'what', 'when', 'where', 'which', 'while', 'will', 'with', 'would']);
+
+function titleFingerprintWords(title = '') {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !STOP_WORDS.has(w));
+}
+
+function isNearDuplicate(title, acceptedWordSets) {
+  const words = new Set(titleFingerprintWords(title));
+  if (words.size < 3) return false;
+  for (const prev of acceptedWordSets) {
+    let overlap = 0;
+    for (const w of words) {
+      if (prev.has(w)) overlap += 1;
+    }
+    if (overlap >= 3 && overlap / Math.min(words.size, prev.size) >= 0.45) return true;
+  }
+  acceptedWordSets.push(words);
+  return false;
+}
+
+export function scoreAndFilterWorldLiveItems(items, selectedTopic = 'all', selectedRegion = 'world', nowMs = Date.now()) {
+  const acceptedWordSets = [];
+  const scored = [];
+
+  for (const item of items) {
+    const title = String(item?.title || '').trim();
+    if (!title || title.length < 18) continue;
+    if (NOISE_TITLE_RE.test(title)) continue;
+    if (selectedTopic === 'all' && item.topic === 'sports' && !/\b(olympic|world cup|afcon)\b/i.test(title)) {
+      continue;
+    }
+
+    let score = 0;
+    const reasons = [];
+    for (const rule of SIGNAL_RULES) {
+      if (rule.re.test(title)) {
+        score += rule.score;
+        if (!reasons.length) reasons.push(rule.label);
+      }
+    }
+    if (selectedRegion !== 'world' && selectedRegion === item.region) {
+      score += 1;
+    }
+
+    const publishedTime = Date.parse(item.publishedAt || '');
+    const ageHours = Number.isFinite(publishedTime) ? Math.max(0, (nowMs - publishedTime) / 3_600_000) : 72;
+    if (ageHours < 2) score += 3;
+    else if (ageHours < 12) score += 2;
+    else if (ageHours < 24) score += 1;
+
+    scored.push({
+      ...item,
+      importanceScore: score,
+      relevanceReason: reasons[0] || (item.topic === 'sports' ? 'Sport majeur' : 'Actualité clé'),
+    });
+  }
+
+  scored.sort((a, b) =>
+    b.importanceScore - a.importanceScore
+    || (Date.parse(b.publishedAt || '') || 0) - (Date.parse(a.publishedAt || '') || 0)
+  );
+
+  const minScore = selectedTopic === 'sports' ? 1 : 3;
+  let filtered = scored.filter((item) => item.importanceScore >= minScore);
+  if (filtered.length < 4 && scored.length > 0) {
+    filtered = scored.slice(0, 8);
+  }
+
+  const deduped = [];
+  for (const item of filtered) {
+    if (!isNearDuplicate(item.title, acceptedWordSets)) {
+      deduped.push(item);
+    }
+    if (deduped.length >= 18) break;
+  }
+  return deduped;
+}
 
 const cache = new Map();
 
@@ -130,7 +223,7 @@ export async function getWorldLive(topic = 'all', region = 'world', force = fals
   if (!articles.length && matcher) {
     articles = uniqueItems.slice(0, 20).map((item) => ({ ...item, topic: 'all' }));
   }
-  articles = articles.slice(0, 40);
+  articles = scoreAndFilterWorldLiveItems(articles, selectedTopic, selectedRegion);
 
   if (!articles.length && results.every((result) => result.status === 'rejected')) {
     throw new Error('Les sources d’actualités sont momentanément inaccessibles.');
