@@ -15,7 +15,7 @@
       <header class="modal-header">
         <h2 id="securityCodeTitle">ACCÈS AUX PARAMÈTRES</h2>
       </header>
-      <p class="security-code-help">Saisissez votre code de sécurité. Configurez-le dans <code>ATLAS_SECURITY_CODE</code> du fichier <code>.env</code> (11 caractères minimum) si ce n’est pas encore fait.</p>
+      <p class="security-code-help">Saisissez votre code de sécurité personnel (11 caractères minimum) pour déverrouiller les paramètres et la gestion des clés API.</p>
       <form class="security-code-form" id="securityCodeForm">
         <label for="securityCodeInput">Code de sécurité</label>
         <div class="security-code-field">
@@ -41,10 +41,108 @@
     </section>
   </div>
 
+  <!-- Assistant de premier lancement (MVP testeur) -->
+  <div class="modal-backdrop hidden" id="setupModal">
+    <section class="modal setup-modal" role="dialog" aria-modal="true" aria-labelledby="setupModalTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="setupModalTitle">BIENVENUE DANS A.T.L.A.S.</h2>
+          <p class="hint">Configuration initiale · prenez le contrôle de votre assistant en 1 minute</p>
+        </div>
+      </header>
+      <form class="modal-body setup-form" id="setupForm">
+        <div class="form-row two-col">
+          <label>
+            <span>Votre prénom (facultatif)</span>
+            <input type="text" id="setupUserName" maxlength="60" placeholder="Ex. Alex" />
+          </label>
+          <label>
+            <span>Ville météo par défaut</span>
+            <input type="text" id="setupCity" maxlength="60" value="Brazzaville" placeholder="Brazzaville" />
+          </label>
+        </div>
+
+        <div class="api-box">
+          <h3>Code de sécurité personnel (obligatoire)</h3>
+          <p class="hint">Ce code vous appartient : il protège vos paramètres, clés API et permissions machine. Minimum 11 caractères.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Nouveau code de sécurité</span>
+              <input type="password" id="setupSecurityCode" minlength="11" maxlength="128" autocomplete="new-password" placeholder="11 caractères minimum…" required />
+            </label>
+            <label>
+              <span>Confirmer le code</span>
+              <input type="password" id="setupSecurityCodeConfirm" minlength="11" maxlength="128" autocomplete="new-password" placeholder="Répétez le code…" required />
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box">
+          <h3>Clés IA gratuites (facultatif — modifiable plus tard)</h3>
+          <p class="hint">Sans clé, Atlas fonctionne déjà en mode navigateur (heure, météo, jeux, calcul, mémoire). Ajoutez une clé gratuite Gemini (<code>aistudio.google.com</code>) ou Groq (<code>console.groq.com</code>) pour activer l’IA avancée.</p>
+          <div class="form-row two-col">
+            <label>
+              <span>Clé API Gemini (optionnel)</span>
+              <input type="password" id="setupGeminiKey" placeholder="AIza..." autocomplete="off" />
+            </label>
+            <label>
+              <span>Clé API Groq (optionnel)</span>
+              <input type="password" id="setupGroqKey" placeholder="gsk_..." autocomplete="off" />
+            </label>
+          </div>
+        </div>
+
+        <div class="api-box legal-accept-box">
+          <h3>Conditions d’utilisation, Mentions légales &amp; Confidentialité</h3>
+          <p class="hint"><strong>Avertissement :</strong> A.T.L.A.S. n’est qu’un outil d’assistance (version MVP bêta). Il peut commettre des erreurs, mal comprendre la voix ou afficher des informations inexactes : vérifiez toujours ses réponses, aucun conseil professionnel n’est garanti, et chaque action sensible (PC, finances, e-mails) reste sous votre responsabilité.</p>
+          <div class="legal-doc-links">
+            <button type="button" class="btn-ghost compact" data-open-legal="cgu">Lire les CGU</button>
+            <button type="button" class="btn-ghost compact" data-open-legal="mentions">Mentions légales</button>
+            <button type="button" class="btn-ghost compact" data-open-legal="privacy">Confidentialité</button>
+            <button type="button" class="btn-ghost compact" data-open-legal="charter">Charte Testeur</button>
+          </div>
+          <label class="legal-checkbox-row" for="setupAcceptLegal">
+            <input type="checkbox" id="setupAcceptLegal" required />
+            <span>Je reconnais avoir lu et j’accepte les Mentions légales, les Conditions Générales d’Utilisation (CGU), la Politique de Confidentialité et la Charte Testeur d’A.T.L.A.S.</span>
+          </label>
+        </div>
+
+        <p class="hint">Les modules lourds hors-ligne (Ollama, Whisper local) peuvent être installés plus tard en 1 clic depuis <strong>Paramètres → Composants optionnels</strong>.</p>
+        <p id="setupStatus" class="tool-status" role="status" aria-live="polite"></p>
+        <div class="modal-footer">
+          <button type="submit" class="btn-primary" id="btnSetupSubmit">Accepter et démarrer Atlas</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Transmission inaugurale du Créateur (première configuration uniquement) -->
+  <div class="modal-backdrop creator-quest-backdrop hidden" id="creatorQuestOverlay" role="dialog" aria-modal="true" aria-labelledby="creatorQuestHeading">
+    <div class="creator-quest-aura" aria-hidden="true"></div>
+    <section class="creator-quest-card" id="creatorQuestCard">
+      <div class="creator-quest-sigil" aria-hidden="true">
+        <svg viewBox="0 0 80 80">
+          <circle class="quest-ring-outer" cx="40" cy="40" r="35" />
+          <circle class="quest-ring-inner" cx="40" cy="40" r="24" />
+          <polygon class="quest-star" points="40,12 46,34 68,40 46,46 40,68 34,46 12,40 34,34" />
+        </svg>
+      </div>
+      <p class="creator-quest-eyebrow" id="creatorQuestHeading">TRANSMISSION DU CRÉATEUR · QUÊTE INITIALE</p>
+      <div class="creator-quest-body" id="creatorQuestBody" aria-live="polite"></div>
+      <p class="creator-quest-signature hidden" id="creatorQuestSignature">— Exaucé Jackson L.</p>
+      <div class="creator-quest-actions">
+        <button type="button" class="btn-ghost compact" id="btnCreatorQuestSkip">Révéler tout le message</button>
+        <button type="button" class="btn-primary creator-quest-enter hidden" id="btnCreatorQuestEnter">Accepter la quête · Éveiller A.T.L.A.S.</button>
+      </div>
+    </section>
+  </div>
+
   <!-- Top Tactical Header -->
   <header class="topbar">
     <div class="brand">
-      <h1>Atlas</h1>
+      <button class="brand-home-btn" id="btnHome" type="button" aria-label="Accueil Atlas" title="Accueil Atlas (revenir à l'holoforme)">
+        <h1>Atlas</h1>
+      </button>
     </div>
 
     <div class="topbar-actions">
@@ -433,7 +531,11 @@
     </aside>
   </main>
 
-  <footer class="standby-footer">© Exaucé Jackson</footer>
+  <footer class="standby-footer">
+    <span>© Exaucé Jackson L.</span>
+    <span aria-hidden="true">·</span>
+    <button type="button" class="footer-legal-link" id="btnFooterLegal" data-open-legal="cgu">Mentions légales &amp; CGU</button>
+  </footer>
   <div class="notification-toast hidden" id="notificationToast" role="status" aria-live="assertive"></div>
 
   <div class="modal-backdrop hidden" id="codeModal">
@@ -1074,6 +1176,22 @@
             <input type="password" id="cfgBallDontLieKey" autocomplete="off" />
           </label>
         </div>
+
+        <div class="api-box">
+          <h3>9. Code de sécurité &amp; Composants optionnels (mode hors-ligne)</h3>
+          <p class="hint">Modifiez votre code personnel ou installez à tout moment les moteurs locaux (Ollama, Whisper) si vous les avez ignorés à l’installation.</p>
+          <div class="security-change-row">
+            <input type="password" id="cfgNewSecurityCode" minlength="11" maxlength="128" placeholder="Nouveau code de sécurité (11 car. min.)" autocomplete="new-password" />
+            <button type="button" class="btn-ghost compact" id="btnChangeSecurityCode">Mettre à jour le code</button>
+          </div>
+          <p id="cfgSecurityCodeStatus" class="tool-status" role="status" aria-live="polite"></p>
+          <div id="optionalComponentsList" class="optional-components-list">
+            <p class="hint">Chargement de l’état des composants…</p>
+          </div>
+          <div class="legal-doc-links">
+            <button type="button" class="btn-ghost compact" data-open-legal="cgu">Consulter CGU &amp; Mentions légales</button>
+          </div>
+        </div>
         </details>
 
         <div class="modal-footer">
@@ -1082,6 +1200,24 @@
         </div>
       </form>
     </div>
+  </div>
+
+  <!-- Lecteur de documents légaux (CGU, Mentions légales, Confidentialité, Charte Testeur) -->
+  <div class="modal-backdrop hidden" id="legalModal">
+    <section class="modal legal-modal" role="dialog" aria-modal="true" aria-labelledby="legalModalTitle">
+      <header class="modal-header">
+        <div>
+          <h2 id="legalModalTitle">DOCUMENTS LÉGAUX A.T.L.A.S.</h2>
+          <p class="hint" id="legalAcceptanceMeta">Mentions légales · CGU · Confidentialité · Charte Testeur</p>
+        </div>
+        <button class="btn-close" id="btnCloseLegal" type="button" aria-label="Fermer">✕</button>
+      </header>
+      <div class="legal-tabs" id="legalTabs" role="tablist" aria-label="Documents légaux"></div>
+      <div class="legal-document-body" id="legalDocumentBody" tabindex="0"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn-primary" id="btnCloseLegalFooter">Fermer</button>
+      </div>
+    </section>
   </div>
 
   <script src="/globe.js"></script>

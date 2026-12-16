@@ -305,6 +305,32 @@ const els = {
   cfgOddsApiKey: document.getElementById('cfgOddsApiKey'),
   cfgBallDontLieKey: document.getElementById('cfgBallDontLieKey'),
   cfgTtsVoice: document.getElementById('cfgTtsVoice'),
+  cfgNewSecurityCode: document.getElementById('cfgNewSecurityCode'),
+  btnChangeSecurityCode: document.getElementById('btnChangeSecurityCode'),
+  cfgSecurityCodeStatus: document.getElementById('cfgSecurityCodeStatus'),
+  optionalComponentsList: document.getElementById('optionalComponentsList'),
+  setupModal: document.getElementById('setupModal'),
+  setupForm: document.getElementById('setupForm'),
+  setupUserName: document.getElementById('setupUserName'),
+  setupCity: document.getElementById('setupCity'),
+  setupSecurityCode: document.getElementById('setupSecurityCode'),
+  setupSecurityCodeConfirm: document.getElementById('setupSecurityCodeConfirm'),
+  setupGeminiKey: document.getElementById('setupGeminiKey'),
+  setupGroqKey: document.getElementById('setupGroqKey'),
+  setupAcceptLegal: document.getElementById('setupAcceptLegal'),
+  setupStatus: document.getElementById('setupStatus'),
+  btnSetupSubmit: document.getElementById('btnSetupSubmit'),
+  legalModal: document.getElementById('legalModal'),
+  legalTabs: document.getElementById('legalTabs'),
+  legalDocumentBody: document.getElementById('legalDocumentBody'),
+  legalAcceptanceMeta: document.getElementById('legalAcceptanceMeta'),
+  btnCloseLegal: document.getElementById('btnCloseLegal'),
+  btnCloseLegalFooter: document.getElementById('btnCloseLegalFooter'),
+  creatorQuestOverlay: document.getElementById('creatorQuestOverlay'),
+  creatorQuestBody: document.getElementById('creatorQuestBody'),
+  creatorQuestSignature: document.getElementById('creatorQuestSignature'),
+  btnCreatorQuestSkip: document.getElementById('btnCreatorQuestSkip'),
+  btnCreatorQuestEnter: document.getElementById('btnCreatorQuestEnter'),
 };
 
 let notificationToastTimer = 0;
@@ -317,6 +343,9 @@ function dashboardModalIsOpen() {
     els.settingsModal,
     els.securityModal,
     els.securityCodeModal,
+    els.setupModal,
+    els.creatorQuestOverlay,
+    els.legalModal,
     els.toolsModal,
     els.documentsModal,
     els.cognitiveMapModal,
@@ -4252,6 +4281,19 @@ els.youtubeForm?.addEventListener('submit', (event) => {
 els.btnAnalyzeMedia?.addEventListener('click', analyzeCurrentImage);
 els.btnMediaDocuments?.addEventListener('click', openDocumentsModal);
 els.btnMediaHoloform?.addEventListener('click', showHoloformStage);
+document.getElementById('btnHome')?.addEventListener('click', () => {
+  for (const modal of [
+    els.toolsModal,
+    els.documentsModal,
+    els.cognitiveMapModal,
+    els.codeModal,
+    els.securityModal,
+    els.settingsModal,
+  ]) {
+    modal?.classList.add('hidden');
+  }
+  showHoloformStage('abstract', { immersive: false, expression: 'neutral', manual: true });
+});
 document.getElementById('btnExitAmbience')?.addEventListener('click', showHoloformStage);
 document.getElementById('btnExitBattleship')?.addEventListener('click', showHoloformStage);
 document.getElementById('btnExitMinesweeper')?.addEventListener('click', showHoloformStage);
@@ -4585,12 +4627,417 @@ const closeSecurityCodeModal = () => {
 function openSettingsFlow() {
   if (state.settingsSecurityToken) {
     els.settingsModal.classList.remove('hidden');
+    void refreshOptionalComponents();
     return;
   }
   pendingSecurityAction = 'settings';
   els.securityCodeModal.classList.remove('hidden');
   els.securityCodeInput.focus();
 }
+
+let optionalComponentsTimer = 0;
+
+function renderOptionalComponents(components = []) {
+  if (!els.optionalComponentsList) return;
+  els.optionalComponentsList.replaceChildren();
+  if (!components.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'Aucun composant optionnel disponible.';
+    els.optionalComponentsList.appendChild(empty);
+    return;
+  }
+
+  let hasInstalling = false;
+  for (const comp of components) {
+    const card = document.createElement('div');
+    card.className = 'optional-component-card';
+
+    const meta = document.createElement('div');
+    meta.className = 'optional-component-meta';
+    const title = document.createElement('strong');
+    title.textContent = `${comp.name} (${comp.sizeHint})`;
+    const desc = document.createElement('small');
+    desc.textContent = comp.jobMessage || comp.description;
+    meta.append(title, desc);
+
+    const actions = document.createElement('div');
+    actions.className = 'optional-component-actions';
+    const badge = document.createElement('span');
+    if (comp.jobStatus === 'installing') {
+      hasInstalling = true;
+      badge.className = 'component-badge busy';
+      badge.textContent = 'INSTALLATION…';
+    } else if (comp.installed) {
+      badge.className = 'component-badge ok';
+      badge.textContent = 'INSTALLÉ';
+    } else if (comp.jobStatus === 'error') {
+      badge.className = 'component-badge err';
+      badge.textContent = 'ERREUR';
+    } else {
+      badge.className = 'component-badge';
+      badge.textContent = 'OPTIONNEL';
+    }
+    actions.appendChild(badge);
+
+    if (!comp.installed && comp.jobStatus !== 'installing') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-ghost compact';
+      btn.textContent = comp.jobStatus === 'error' ? 'Réessayer' : 'Installer';
+      btn.addEventListener('click', () => installOptionalComponent(comp.id, btn));
+      actions.appendChild(btn);
+    }
+
+    card.append(meta, actions);
+    els.optionalComponentsList.appendChild(card);
+  }
+
+  if (hasInstalling && !optionalComponentsTimer) {
+    optionalComponentsTimer = window.setInterval(() => {
+      if (els.settingsModal?.classList.contains('hidden')) {
+        clearInterval(optionalComponentsTimer);
+        optionalComponentsTimer = 0;
+        return;
+      }
+      void refreshOptionalComponents();
+    }, 3000);
+  } else if (!hasInstalling && optionalComponentsTimer) {
+    clearInterval(optionalComponentsTimer);
+    optionalComponentsTimer = 0;
+  }
+}
+
+async function refreshOptionalComponents() {
+  try {
+    const res = await fetch('/api/setup/components');
+    const data = await res.json();
+    if (res.ok) renderOptionalComponents(data.components || []);
+  } catch {
+    // ignore transient status failures
+  }
+}
+
+async function installOptionalComponent(id, button) {
+  if (!state.settingsSecurityToken) {
+    openSettingsFlow();
+    return;
+  }
+  button.disabled = true;
+  try {
+    const res = await fetch('/api/setup/components/install', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Atlas-Security-Session': state.settingsSecurityToken,
+      },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Installation impossible.');
+    await refreshOptionalComponents();
+  } catch (error) {
+    button.disabled = false;
+    if (els.cfgSecurityCodeStatus) els.cfgSecurityCodeStatus.textContent = error.message;
+  }
+}
+
+let cachedLegalData = null;
+
+function selectLegalTab(docId) {
+  if (!cachedLegalData?.documents?.length) return;
+  const doc = cachedLegalData.documents.find((d) => d.id === docId) || cachedLegalData.documents[0];
+  if (!doc) return;
+  for (const tab of els.legalTabs?.querySelectorAll('.legal-tab') || []) {
+    const active = tab.dataset.legalId === doc.id;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  }
+  if (els.legalDocumentBody) {
+    els.legalDocumentBody.textContent = doc.content || 'Document indisponible.';
+    els.legalDocumentBody.scrollTop = 0;
+  }
+}
+
+async function openLegalModal(initialDocId = 'cgu') {
+  if (!els.legalModal) return;
+  els.legalModal.classList.remove('hidden');
+  if (els.legalDocumentBody) {
+    els.legalDocumentBody.textContent = 'Chargement des documents légaux…';
+  }
+  try {
+    const res = await fetch('/api/legal');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Chargement impossible.');
+    cachedLegalData = data;
+
+    if (els.legalAcceptanceMeta) {
+      const acc = data.acceptance;
+      els.legalAcceptanceMeta.textContent = acc?.acceptedAt
+        ? `Version ${acc.version || data.version} · Accepté le ${new Date(acc.acceptedAt).toLocaleString('fr-FR')}`
+        : `Version ${data.version} · En attente d’acceptation`;
+    }
+
+    if (els.legalTabs) {
+      els.legalTabs.replaceChildren();
+      for (const doc of data.documents || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'legal-tab';
+        btn.role = 'tab';
+        btn.dataset.legalId = doc.id;
+        btn.textContent = doc.title;
+        btn.addEventListener('click', () => selectLegalTab(doc.id));
+        els.legalTabs.appendChild(btn);
+      }
+    }
+    selectLegalTab(initialDocId);
+  } catch (error) {
+    if (els.legalDocumentBody) {
+      els.legalDocumentBody.textContent = error.message;
+    }
+  }
+}
+
+for (const trigger of document.querySelectorAll('[data-open-legal]')) {
+  trigger.addEventListener('click', () => {
+    void openLegalModal(trigger.dataset.openLegal || 'cgu');
+  });
+}
+els.btnCloseLegal?.addEventListener('click', () => els.legalModal?.classList.add('hidden'));
+els.btnCloseLegalFooter?.addEventListener('click', () => els.legalModal?.classList.add('hidden'));
+els.legalModal?.addEventListener('click', (event) => {
+  if (event.target === els.legalModal) els.legalModal.classList.add('hidden');
+});
+
+const CREATOR_QUEST_PARAGRAPHS = [
+  { text: 'À toi qui te lances dans cette aventure…', cls: 'is-opening' },
+  { text: 'Je te souhaite de belles découvertes, de grandes idées et, surtout, suffisamment de patience pour supporter tes propres idées !' },
+  { text: 'Inspiré de J.A.R.V.I.S., ATLAS a été conçu pour être à tes côtés et t’aider à accomplir tes plus grands rêves.' },
+  { text: 'Explore, expérimente, ose. Après tout, c’est aussi pour ça que j’ai créé ATLAS.' },
+  { text: 'Et souviens-toi : de grands pouvoirs impliquent de grandes responsabilités.', cls: 'is-motto' },
+  { text: 'Bon voyage !', cls: 'is-farewell' },
+];
+
+function playCreatorQuestChord() {
+  if (state.mutedOutput) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [146.83, 220.0, 293.66, 440.0]; // D3 - A3 - D4 - A4 (mystérieux & profond)
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.032 / (idx + 1), now + idx * 0.12 + 0.35);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.12);
+      osc.stop(now + 3.5);
+    });
+    window.setTimeout(() => ctx.close().catch(() => {}), 3800);
+  } catch {
+    // ignore Web Audio restrictions
+  }
+}
+
+function showCreatorQuestIntro() {
+  const overlay = els.creatorQuestOverlay;
+  const body = els.creatorQuestBody;
+  if (!overlay || !body) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    let finished = false;
+    let skipped = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
+    const timers = [];
+
+    const clearAllTimers = () => {
+      while (timers.length) clearTimeout(timers.pop());
+    };
+
+    const revealImmediately = () => {
+      clearAllTimers();
+      skipped = true;
+      body.replaceChildren();
+      for (const item of CREATOR_QUEST_PARAGRAPHS) {
+        const p = document.createElement('p');
+        p.className = `creator-quest-line ${item.cls || ''}`.trim();
+        p.textContent = item.text;
+        body.appendChild(p);
+      }
+      els.creatorQuestSignature?.classList.remove('hidden');
+      els.btnCreatorQuestSkip?.classList.add('hidden');
+      els.btnCreatorQuestEnter?.classList.remove('hidden');
+      els.btnCreatorQuestEnter?.focus();
+    };
+
+    const closeQuest = () => {
+      if (finished) return;
+      finished = true;
+      clearAllTimers();
+      overlay.classList.add('is-leaving');
+      window.setTimeout(() => {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('is-leaving');
+        window.AtlasVisuals?.triggerReaction?.('greet');
+        resolve();
+      }, 520);
+    };
+
+    els.btnCreatorQuestSkip?.addEventListener('click', revealImmediately, { once: true });
+    els.btnCreatorQuestEnter?.addEventListener('click', closeQuest, { once: true });
+
+    body.replaceChildren();
+    els.creatorQuestSignature?.classList.add('hidden');
+    els.btnCreatorQuestSkip?.classList.remove('hidden');
+    els.btnCreatorQuestEnter?.classList.add('hidden');
+    overlay.classList.remove('hidden', 'is-leaving');
+    playCreatorQuestChord();
+
+    if (skipped) {
+      revealImmediately();
+      return;
+    }
+
+    let pIndex = 0;
+    const typeNextParagraph = () => {
+      if (skipped || finished) return;
+      if (pIndex >= CREATOR_QUEST_PARAGRAPHS.length) {
+        els.creatorQuestSignature?.classList.remove('hidden');
+        els.btnCreatorQuestSkip?.classList.add('hidden');
+        els.btnCreatorQuestEnter?.classList.remove('hidden');
+        els.btnCreatorQuestEnter?.focus();
+        return;
+      }
+
+      const item = CREATOR_QUEST_PARAGRAPHS[pIndex];
+      const p = document.createElement('p');
+      p.className = `creator-quest-line ${item.cls || ''}`.trim();
+      const textNode = document.createTextNode('');
+      const cursor = document.createElement('span');
+      cursor.className = 'creator-quest-cursor';
+      p.append(textNode, cursor);
+      body.appendChild(p);
+
+      let charIndex = 0;
+      const fullText = item.text;
+      const stepChar = () => {
+        if (skipped || finished) return;
+        charIndex += 1;
+        textNode.textContent = fullText.slice(0, charIndex);
+        if (charIndex < fullText.length) {
+          const ch = fullText[charIndex - 1];
+          const pause = ch === '…' || ch === '!' || ch === '.' ? 180 : ch === ',' ? 80 : 22;
+          timers.push(window.setTimeout(stepChar, pause));
+        } else {
+          cursor.remove();
+          pIndex += 1;
+          timers.push(window.setTimeout(typeNextParagraph, 460));
+        }
+      };
+      timers.push(window.setTimeout(stepChar, 120));
+    };
+
+    timers.push(window.setTimeout(typeNextParagraph, 380));
+  });
+}
+
+async function checkFirstRunSetup() {
+  try {
+    const res = await fetch('/api/setup/status');
+    if (!res.ok) return;
+    const status = await res.json();
+    if (status.needsSetup && els.setupModal) {
+      els.setupModal.classList.remove('hidden');
+      els.setupSecurityCode?.focus();
+    }
+  } catch {
+    // ignore startup probe failures
+  }
+}
+
+els.setupForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const code = String(els.setupSecurityCode?.value || '').trim();
+  const confirm = String(els.setupSecurityCodeConfirm?.value || '').trim();
+  const acceptedLegal = Boolean(els.setupAcceptLegal?.checked);
+  if (!acceptedLegal) {
+    els.setupStatus.textContent = 'Veuillez lire et accepter les Mentions légales, les CGU et la Politique de confidentialité.';
+    els.setupAcceptLegal?.focus();
+    return;
+  }
+  if (code.length < 11) {
+    els.setupStatus.textContent = 'Le code de sécurité doit contenir au moins 11 caractères.';
+    return;
+  }
+  if (code !== confirm) {
+    els.setupStatus.textContent = 'Les deux codes de sécurité ne correspondent pas.';
+    return;
+  }
+  els.btnSetupSubmit.disabled = true;
+  els.setupStatus.textContent = 'Enregistrement de votre configuration…';
+  try {
+    const res = await fetch('/api/setup/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userName: els.setupUserName?.value || '',
+        city: els.setupCity?.value || 'Brazzaville',
+        securityCode: code,
+        geminiApiKey: els.setupGeminiKey?.value || '',
+        groqApiKey: els.setupGroqKey?.value || '',
+        acceptLegal: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Impossible d’enregistrer la configuration.');
+    if (data.token) state.settingsSecurityToken = data.token;
+    els.setupSecurityCode.value = '';
+    els.setupSecurityCodeConfirm.value = '';
+    els.setupModal.classList.add('hidden');
+    await loadRuntimeConfig();
+    await loadConfig().catch(() => {});
+    await showCreatorQuestIntro();
+    appendMessage('system', 'Configuration initiale enregistrée. Atlas est prêt.');
+  } catch (error) {
+    els.setupStatus.textContent = error.message;
+  } finally {
+    els.btnSetupSubmit.disabled = false;
+  }
+});
+
+els.btnChangeSecurityCode?.addEventListener('click', async () => {
+  const newCode = String(els.cfgNewSecurityCode?.value || '').trim();
+  if (newCode.length < 11) {
+    els.cfgSecurityCodeStatus.textContent = 'Le nouveau code doit contenir au moins 11 caractères.';
+    return;
+  }
+  els.btnChangeSecurityCode.disabled = true;
+  els.cfgSecurityCodeStatus.textContent = 'Mise à jour…';
+  try {
+    const res = await fetch('/api/security/change-code', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Atlas-Security-Session': state.settingsSecurityToken,
+      },
+      body: JSON.stringify({ newSecurityCode: newCode }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Mise à jour refusée.');
+    els.cfgNewSecurityCode.value = '';
+    els.cfgSecurityCodeStatus.textContent = 'Code de sécurité mis à jour avec succès.';
+  } catch (error) {
+    els.cfgSecurityCodeStatus.textContent = error.message;
+  } finally {
+    els.btnChangeSecurityCode.disabled = false;
+  }
+});
 
 els.btnSettings?.addEventListener('click', openSettingsFlow);
 els.securityCodeModal.addEventListener('click', (event) => {
@@ -4628,6 +5075,7 @@ els.securityCodeForm.addEventListener('submit', async (event) => {
       await refreshMachinesPermissions();
     } else {
       els.settingsModal.classList.remove('hidden');
+      void refreshOptionalComponents();
     }
   } catch (error) {
     state.settingsSecurityToken = '';
@@ -4765,6 +5213,7 @@ function setupPlanner() {
   window.AtlasChess?.refresh();
   window.AtlasCheckers?.refresh();
   await loadRuntimeConfig().catch(() => {});
+  await checkFirstRunSetup();
   await restoreHandsFreePreference();
   startDeviceWeather();
   await refreshPlanner();

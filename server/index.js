@@ -25,6 +25,17 @@ import {
   updateMachinePermissions,
 } from './machinePermissions.js';
 import { redactSensitiveData } from './securityPrivacy.js';
+import {
+  getLegalAcceptance,
+  hasLegalAcceptance,
+  hasUserSecurityCode,
+  MIN_SECURITY_CODE_LENGTH,
+  setLegalAcceptance,
+  setUserSecurityCode,
+  verifySecurityCode,
+} from './securityAuth.js';
+import { getLegalDocuments, LEGAL_VERSION } from './legalDocs.js';
+import { getOptionalComponentsStatus, startOptionalComponentInstall } from './optionalComponents.js';
 import { getTrustedCongoTime } from './congoClock.js';
 import { getLocalCodeStatus, runLocalCodeAgent } from './codeAgent.js';
 import { getCheckersState, playTurnAgainstAtlas as playCheckersTurn, setCheckersNotifier, startNewCheckersGame } from './checkersEngine.js';
@@ -89,7 +100,6 @@ const MACHINE_COOKIE = 'atlas_machine_id';
 const SESSION_TOKEN = randomBytes(32).toString('hex');
 
 ensureConfigSecretsEncrypted();
-const SECURITY_CODE = String(process.env.ATLAS_SECURITY_CODE || '').trim();
 const settingsUnlockTokens = new Map();
 const securityAttempts = new Map();
 const ALLOWED_HOSTS = new Set([
@@ -110,6 +120,10 @@ app.use((req, res, next) => {
     return res.status(403).send('Host non autorisé.');
   }
   next();
+});
+app.get('/healthz', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, name: 'Atlas' });
 });
 app.get('/', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -241,23 +255,136 @@ app.post('/api/code/sandbox/run', async (req, res) => {
   }
 });
 
+function issueSettingsUnlockToken(role = 'user') {
+  const now = Date.now();
+  for (const [token, session] of settingsUnlockTokens) {
+    if (!session || session.expiresAt <= now) settingsUnlockTokens.delete(token);
+  }
+  while (settingsUnlockTokens.size >= 32) {
+    settingsUnlockTokens.delete(settingsUnlockTokens.keys().next().value);
+  }
+  const token = randomBytes(32).toString('hex');
+  settingsUnlockTokens.set(token, { expiresAt: now + 8 * 60 * 60 * 1000, role });
+  return token;
+}
+
 function requireSettingsUnlock(req, res, next) {
   const token = req.get('x-atlas-security-session') || '';
-  const expiresAt = settingsUnlockTokens.get(token);
-  if (!expiresAt || expiresAt <= Date.now()) {
+  const session = settingsUnlockTokens.get(token);
+  if (!session || session.expiresAt <= Date.now()) {
     settingsUnlockTokens.delete(token);
     return res.status(403).json({ error: 'Saisissez le code de sécurité pour accéder aux paramètres.' });
   }
+  req.atlasSecurityRole = session.role || 'user';
   next();
 }
 
-app.post('/api/security/unlock', (req, res) => {
-  if (SECURITY_CODE.length < 11) {
-    return res.status(503).json({
-      error: 'Configurez ATLAS_SECURITY_CODE (11 caractères minimum) dans le fichier .env, puis redémarrez Atlas.',
+app.get('/api/legal', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    version: LEGAL_VERSION,
+    acceptance: getLegalAcceptance(),
+    documents: getLegalDocuments(),
+  });
+});
+
+app.get('/api/setup/status', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const configured = hasUserSecurityCode();
+  const legalAcceptance = getLegalAcceptance();
+  const components = await getOptionalComponentsStatus();
+  res.json({
+    needsSetup: !configured,
+    securityConfigured: configured,
+    legalAccepted: hasLegalAcceptance(),
+    legalVersion: LEGAL_VERSION,
+    legalAcceptance,
+    minSecurityCodeLength: MIN_SECURITY_CODE_LENGTH,
+    components,
+  });
+});
+
+app.post('/api/setup/init', (req, res) => {
+  if (hasUserSecurityCode()) {
+    return res.status(409).json({ error: 'La configuration initiale a déjà été effectuée.' });
+  }
+  const {
+    securityCode,
+    userName = '',
+    city = 'Brazzaville',
+    geminiApiKey = '',
+    groqApiKey = '',
+    acceptLegal = false,
+  } = req.body || {};
+  if (acceptLegal !== true) {
+    return res.status(400).json({
+      error: 'Vous devez accepter les Mentions légales, les CGU et la Politique de confidentialité pour utiliser Atlas.',
     });
   }
+  if (typeof securityCode !== 'string' || securityCode.trim().length < MIN_SECURITY_CODE_LENGTH || securityCode.trim().length > 128) {
+    return res.status(400).json({ error: `Le code de sécurité doit contenir au moins ${MIN_SECURITY_CODE_LENGTH} caractères.` });
+  }
+  setUserSecurityCode(securityCode.trim());
+  const legalRecord = setLegalAcceptance({ version: LEGAL_VERSION, source: 'first_run_ui' });
+  const patch = {
+    userName: String(userName || '').trim().slice(0, 60),
+    city: String(city || 'Brazzaville').trim().slice(0, 60) || 'Brazzaville',
+  };
+  if (typeof geminiApiKey === 'string' && geminiApiKey.trim()) patch.geminiApiKey = geminiApiKey.trim();
+  if (typeof groqApiKey === 'string' && groqApiKey.trim()) patch.groqApiKey = groqApiKey.trim();
+  saveConfig(patch);
 
+  const token = issueSettingsUnlockToken('user');
+  recordAuditEvent({
+    category: 'legal',
+    action: 'legal_terms_accepted',
+    status: 'ok',
+    machineId: req.atlasMachineId,
+    details: { version: legalRecord.version, source: legalRecord.source },
+  });
+  recordAuditEvent({
+    category: 'setup',
+    action: 'first_run_setup_completed',
+    status: 'ok',
+    machineId: req.atlasMachineId,
+    details: { hasGemini: Boolean(patch.geminiApiKey), hasGroq: Boolean(patch.groqApiKey), legalVersion: legalRecord.version },
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, token, config: getPublicConfig(), legalAcceptance: legalRecord });
+});
+
+app.post('/api/security/change-code', requireSettingsUnlock, (req, res) => {
+  const newCode = req.body?.newSecurityCode;
+  if (typeof newCode !== 'string' || newCode.trim().length < MIN_SECURITY_CODE_LENGTH || newCode.trim().length > 128) {
+    return res.status(400).json({ error: `Le nouveau code de sécurité doit contenir entre ${MIN_SECURITY_CODE_LENGTH} et 128 caractères.` });
+  }
+  setUserSecurityCode(newCode.trim());
+  recordAuditEvent({
+    category: 'security',
+    action: 'user_security_code_updated',
+    status: 'ok',
+    machineId: req.atlasMachineId,
+    details: { byRole: req.atlasSecurityRole },
+  });
+  res.json({ ok: true });
+});
+
+app.get('/api/setup/components', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ components: await getOptionalComponentsStatus() });
+});
+
+app.post('/api/setup/components/install', requireSettingsUnlock, (req, res) => {
+  try {
+    const componentId = String(req.body?.id || '').trim();
+    const result = startOptionalComponentInstall(componentId, { machineId: req.atlasMachineId });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/security/unlock', (req, res) => {
   if (typeof req.body?.securityCode !== 'string' || req.body.securityCode.length > 128) {
     return res.status(400).json({ error: 'Le code de sécurité est invalide.' });
   }
@@ -274,23 +401,22 @@ app.post('/api/security/unlock', (req, res) => {
     attempt.count += 1;
   }
 
-  const supplied = Buffer.from(String(req.body?.securityCode || ''));
-  const expected = Buffer.from(SECURITY_CODE);
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+  const check = verifySecurityCode(String(req.body.securityCode));
+  if (!check.valid) {
     return res.status(401).json({ error: 'Code de sécurité incorrect.' });
   }
 
   securityAttempts.delete(address);
-  for (const [token, expiresAt] of settingsUnlockTokens) {
-    if (expiresAt <= now) settingsUnlockTokens.delete(token);
-  }
-  while (settingsUnlockTokens.size >= 32) {
-    settingsUnlockTokens.delete(settingsUnlockTokens.keys().next().value);
-  }
-  const token = randomBytes(32).toString('hex');
-  settingsUnlockTokens.set(token, now + 8 * 60 * 60 * 1000);
+  const token = issueSettingsUnlockToken(check.role);
+  recordAuditEvent({
+    category: 'security',
+    action: 'settings_unlocked',
+    status: 'ok',
+    machineId: req.atlasMachineId,
+    details: { role: check.role },
+  });
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ token });
+  res.json({ token, role: check.role });
 });
 
 // Runtime capability flags (no secrets or PII) so the UI uses configured APIs immediately at boot
@@ -1019,6 +1145,15 @@ server.on('upgrade', (req, socket, head) => {
   } else {
     socket.destroy();
   }
+});
+
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    console.log(`\n  [Atlas] Une instance est déjà en ligne sur http://localhost:${PORT}\n`);
+    process.exit(0);
+  }
+  console.error('[Atlas] Erreur serveur :', err);
+  process.exit(1);
 });
 
 server.listen(PORT, '127.0.0.1', () => {

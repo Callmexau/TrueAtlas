@@ -1,22 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { DATA_DIR, ENV_PATH, ROOT_DIR, ensureDataDir } from './paths.js';
 import { decryptSecret, encryptSecret, isEncryptedSecret } from './securityPrivacy.js';
 import { getLocalSpeechStatus } from './localSpeech.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const ROOT_DIR = path.resolve(__dirname, '..');
-export const DATA_DIR = path.join(ROOT_DIR, 'data');
+export { DATA_DIR, ENV_PATH, ROOT_DIR };
 const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 
-dotenv.config({ path: path.join(ROOT_DIR, '.env') });
-
-function ensureDataDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
+dotenv.config({ path: ENV_PATH });
 
 const DEFAULT_CONFIG = {
   engine: 'auto', // 'auto' | 'gemini-live' | 'pipeline' | 'browser'

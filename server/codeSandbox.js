@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './paths.js';
 import { recordAuditEvent } from './auditLog.js';
 import { assertNotEmergencyStopped, registerActiveChildProcess } from './emergencyStop.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SANDBOX_ROOT = path.resolve(__dirname, '../data/sandbox');
+const SANDBOX_ROOT = path.join(DATA_DIR, 'sandbox');
 const MAX_CODE_CHARS = 8000;
 const MAX_OUTPUT_CHARS = 12000;
 const SANDBOX_TIMEOUT_MS = 10_000;

@@ -1,11 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './paths.js';
 import { recordAuditEvent } from './auditLog.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '../data');
 const EMERGENCY_STATE_PATH = path.join(DATA_DIR, 'emergency.json');
 let testStateCleanupRegistered = false;
 

@@ -1,8 +1,13 @@
 # Atlas — Assistant de Traitement Logique et d'Analyse Stratégique
 
-Un assistant vocal temps réel inspiré de **J.A.R.V.I.S.**, créé par **Exaucé Jackson** et conçu en **Node.js + Web Audio HUD**. L'interface principale ne révèle pas le moteur utilisé ; les réglages techniques sont rangés dans les paramètres avancés.
+Un assistant vocal temps réel inspiré de **J.A.R.V.I.S.**, créé par **Exaucé Jackson L.** et conçu en **Node.js + Web Audio HUD**. L'interface principale ne révèle pas le moteur utilisé ; les réglages techniques sont rangés dans les paramètres avancés.
 
-## Lancement rapide
+## Installation Windows en 1 clic (Testeurs MVP)
+
+Téléchargez directement l’installateur unique depuis les Releases GitHub :
+- **[Télécharger `Atlas-Setup.exe`](https://github.com/Callmexau/TrueAtlas/releases/latest/download/Atlas-Setup.exe)** *(installe automatiquement Node.js 24 portable et toutes les bibliothèques requises, crée le raccourci Bureau et lance l’assistant de configuration initiale)*.
+
+## Lancement rapide (Développeurs)
 
 ```bash
 npm install
@@ -68,7 +73,7 @@ Le mode local utilise la détection de parole et la transcription WAV sur le ser
 - **Finances & projets** — budgets, trésorerie, dépenses, coûts, marges et scénarios; territoire de référence : République du Congo (Congo-Brazzaville), zone CEMAC/XAF. Atlas doit distinguer ce pays de la RDC, présenter ses hypothèses et ne pas inventer de taux ou de règles actuelles. Toute création/modification de tâches ou d’événements à partir d’un plan financier demande une confirmation.
 - **Mode local** — heure, météo, calculs, tâches, mémoire, minuteurs, chronomètre, dé et pile ou face restent disponibles sans conversation IA
 
-Au repos, l’interface se replie pour ne laisser visible que l’holoforme animé, son indicateur de veille et le copyright Exaucé Jackson en pied d’écran. Cliquez dessus, ou sélectionnez-le au clavier avec Entrée/Espace, pour activer Atlas : le tableau de bord se déploie progressivement. Après cinq minutes sans activité, Atlas se met automatiquement en veille, y compris si une session vocale est restée ouverte sans parole.
+Au repos, l’interface se replie pour ne laisser visible que l’holoforme animé, son indicateur de veille et le copyright Exaucé Jackson L. en pied d’écran. Cliquez dessus, ou sélectionnez-le au clavier avec Entrée/Espace, pour activer Atlas : le tableau de bord se déploie progressivement. Après cinq minutes sans activité, Atlas se met automatiquement en veille, y compris si une session vocale est restée ouverte sans parole.
 
 Si le navigateur a déjà accordé le microphone à Atlas, la veille mains libres s’arme automatiquement. Sinon, cliquez une fois sur l’holoforme et autorisez le micro : Atlas gardera ensuite la veille active pour les réveils suivants. Mots d’activation : « Atlas », « Hey Atlas », « Hello Atlas », « Bonjour Atlas », « Salut Atlas », « Coucou Atlas », « Wake Up Atlas », « Réveille-toi Atlas », « Lumo », « Hey Lumo », « Bonjour Lumo » et « Wake Up Daddy Shampoo ». Ils peuvent être dits seuls ou en adresse explicite au début d’une demande; une mention incidente n’active pas Atlas. Les bruits sans transcription reconnue ne déclenchent pas de réponse; une transcription reconnue n’est plus rejetée uniquement sur son score de confiance. Pour le rendormir, dites par exemple « mets-toi en veille », « bonne nuit Atlas », « arrête de m’écouter » ou « go to sleep ». Atlas salue vocalement après un réveil déclenché par la voix; une activation par clic ne déclenche pas de parole avant que vous lui parliez. Les alertes de minuteur restent silencieuses. Le navigateur doit rester ouvert; sa reconnaissance vocale peut traiter l’audio en ligne. Cliquez sur **MIC ON** pour désactiver la veille mains libres. La position météo nécessite aussi l’autorisation de localisation du navigateur; ses coordonnées servent à interroger Open-Meteo et ne sont pas enregistrées par Atlas.
 

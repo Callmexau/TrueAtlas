@@ -2,11 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './paths.js';
 import { redactSensitiveData } from './securityPrivacy.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '../data');
 const AUDIT_LOG_PATH = path.join(DATA_DIR, 'audit.jsonl');
 const MAX_AUDIT_BYTES = 2 * 1024 * 1024;
 let testAuditCleanupRegistered = false;

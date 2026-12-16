@@ -1,0 +1,49 @@
+A.T.L.A.S. — CONDITIONS D'INSTALLATION, CGU, MENTIONS LEGALES ET CONFIDENTIALITE
+Version : 1.0-mvp (16 decembre 2026)
+Editeur : Exauce Jackson L. (Brazzaville, Republique du Congo)
+Contact : exaucejacksonl@gmail.com
+
+VEUILLEZ LIRE ATTENTIVEMENT AVANT D'INSTALLER OU D'UTILISER A.T.L.A.S. :
+
+1. STATUT EXPERIMENTAL (MVP / BETA) — EXCLUSION DE GARANTIE
+A.T.L.A.S. est une version de test mise a disposition gratuitement « EN L'ETAT »
+(AS IS), sans garantie d'exactitude, de disponibilite ni d'absence de defauts.
+
+2. A.T.L.A.S. N'EST QU'UN OUTIL — RISQUE D'ERREURS & ABSENCE DE GARANTIE
+A.T.L.A.S. est uniquement un outil logiciel d'assistance : il peut commettre
+des erreurs, mal comprendre une commande vocale, produire des informations
+inexactes, incompletes ou obsoletes (« hallucinations »), ou rencontrer des pannes.
+Ses reponses, actualites, cotations financieres, conversions de devises, calculs
+et brouillons ont une valeur purement indicative. Ils ne remplacent jamais votre
+jugement humain et ne constituent aucun conseil financier, juridique, fiscal ou
+medical. Verifiez toujours les informations importantes avant d'agir.
+
+3. CONTROLE MACHINE, CODE ET ACTIONS SENSIBLES
+A.T.L.A.S. peut, apres validation explicite, ouvrir des dossiers, lancer des
+applications, interagir avec l'interface Windows, executer des scripts en bac a
+sable, envoyer des e-mails ou suivre des operations financieres. Vous restez
+seul responsable de chaque action que vous approuvez et de la sauvegarde de vos
+donnees. Un arret d'urgence independant est disponible a tout moment (Ctrl+Shift+X).
+
+4. CLES API TIERCES (BYOK) ET TELECHARGEMENTS AUTOMATIQUES
+L'installation telecharge et installe automatiquement Node.js et les packages
+requis, ainsi que (si vous le choisissez) Ollama / modeles locaux / whisper.cpp.
+Si vous saisissez vos propres cles API (Gemini, Groq, OpenAI, Anthropic,
+Mistral, OpenRouter, Resend, etc.), vous assumez seul leurs conditions tierces,
+leur securite et d'eventuels frais associes.
+
+5. CONFIDENTIALITE (ARCHITECTURE LOCALE)
+L'editeur ne collecte aucune donnee sur serveur central. Vos cles API sont
+chiffrees localement (AES-256-GCM) et votre code de securite est hache (scrypt)
+dans %LocalAppData%\Atlas\data. Les requetes cloud eventuelles partent directement
+de votre ordinateur vers les fournisseurs que vous avez configures.
+
+6. LIMITATION DE RESPONSABILITE & DROIT APPLICABLE
+Dans les limites prevues par la loi, Exauce Jackson L. decline toute responsabilite
+pour tout dommage direct ou indirect, perte de donnees ou prejudice lie a
+l'usage du logiciel. Regie par le droit applicable en Republique du Congo
+(Brazzaville), sous reserve des dispositions imperatives de votre pays.
+
+En cliquant sur « J'accepte » ou en confirmant l'installation, vous acceptez
+egalement l'integralite des documents situes dans le dossier legal\ (Mentions
+legales, CGU, Politique de confidentialite et Charte Testeur).

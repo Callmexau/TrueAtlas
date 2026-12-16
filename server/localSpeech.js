@@ -2,16 +2,23 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR, ROOT_DIR } from './paths.js';
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_OUTPUT_CHARS = 100_000;
 const TRANSCRIPTION_TIMEOUT_MS = 120_000;
 
 function configuredPaths(env = process.env) {
-  const executable = String(env.ATLAS_WHISPER_CPP_PATH || '').trim();
-  const model = String(env.ATLAS_WHISPER_MODEL_PATH || '').trim();
+  let executable = String(env.ATLAS_WHISPER_CPP_PATH || '').trim();
+  let model = String(env.ATLAS_WHISPER_MODEL_PATH || '').trim();
+  // Auto-detect optional component downloaded into DATA_DIR/tools/whisper when env vars are unset
+  if (!executable && !model) {
+    const autoExe = path.join(DATA_DIR, 'tools', 'whisper', 'whisper-cli.exe');
+    const autoModel = path.join(DATA_DIR, 'tools', 'whisper', 'ggml-small.bin');
+    if (isFile(autoExe) && isFile(autoModel)) {
+      return { executable: autoExe, model: autoModel };
+    }
+  }
   return {
     executable: executable ? path.resolve(ROOT_DIR, executable) : '',
     model: model ? path.resolve(ROOT_DIR, model) : '',
