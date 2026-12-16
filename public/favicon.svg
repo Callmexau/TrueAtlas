@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="atlasBg" cx="50%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#191611" />
+      <stop offset="100%" stop-color="#070809" />
+    </radialGradient>
+    <linearGradient id="atlasGold" x1="20%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#f6e3ba" />
+      <stop offset="48%" stop-color="#d4b483" />
+      <stop offset="100%" stop-color="#8c6a34" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#atlasBg)" />
+  <circle cx="64" cy="64" r="46" fill="none" stroke="url(#atlasGold)" stroke-width="2.4" opacity="0.88" />
+  <circle cx="64" cy="64" r="39" fill="none" stroke="url(#atlasGold)" stroke-width="1.1" opacity="0.45" stroke-dasharray="4 6" />
+  <line x1="12" y1="64" x2="24" y2="64" stroke="url(#atlasGold)" stroke-width="1.6" opacity="0.7" />
+  <line x1="104" y1="64" x2="116" y2="64" stroke="url(#atlasGold)" stroke-width="1.6" opacity="0.7" />
+  <line x1="64" y1="104" x2="64" y2="116" stroke="url(#atlasGold)" stroke-width="1.6" opacity="0.7" />
+  <path d="M64 21 L96 93 L84 93 L74.5 72 L64 78.5 L53.5 72 L44 93 L32 93 Z M64 42 L56.5 60 L64 64.5 L71.5 60 Z" fill="url(#atlasGold)" />
+  <path d="M41 64.5 L64 75.5 L87 64.5" fill="none" stroke="#f6e3ba" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

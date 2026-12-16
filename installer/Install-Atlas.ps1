@@ -157,30 +157,33 @@ $startMenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'Atlas'
 New-Item -ItemType Directory -Force -Path $startMenuDir | Out-Null
 
 $launcherVbs = Join-Path $InstallerDir 'Atlas.vbs'
+$iconPath = Join-Path $InstallerDir 'atlas.ico'
 $stopScript = Join-Path $InstallerDir 'Stop-Atlas.ps1'
 $updateScript = Join-Path $InstallerDir 'Update-Atlas.ps1'
 $uninstallScript = Join-Path $InstallerDir 'Uninstall-Atlas.ps1'
 
-function New-AtlasShortcut($path, $target, $args, $desc) {
+function New-AtlasShortcut($path, $target, $args, $desc, $icon = '') {
   $sc = $wsh.CreateShortcut($path)
   $sc.TargetPath = $target
   if ($args) { $sc.Arguments = $args }
+  if ($icon -and (Test-Path $icon)) { $sc.IconLocation = "$icon,0" }
   $sc.WorkingDirectory = $AppDir
   $sc.Description = $desc
   $sc.Save()
 }
 
-New-AtlasShortcut (Join-Path $desktopDir 'Atlas.lnk') 'wscript.exe' "`"$launcherVbs`"" 'Lancer Atlas'
-New-AtlasShortcut (Join-Path $startMenuDir 'Atlas.lnk') 'wscript.exe' "`"$launcherVbs`"" 'Lancer Atlas'
-New-AtlasShortcut (Join-Path $startMenuDir 'Arreter Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$stopScript`"" 'Arreter le serveur Atlas'
-New-AtlasShortcut (Join-Path $startMenuDir 'Mettre a jour Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$updateScript`"" 'Mettre a jour Atlas'
-New-AtlasShortcut (Join-Path $startMenuDir 'Desinstaller Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`"" 'Desinstaller Atlas'
+New-AtlasShortcut (Join-Path $desktopDir 'Atlas.lnk') 'wscript.exe' "`"$launcherVbs`"" 'Lancer Atlas' $iconPath
+New-AtlasShortcut (Join-Path $startMenuDir 'Atlas.lnk') 'wscript.exe' "`"$launcherVbs`"" 'Lancer Atlas' $iconPath
+New-AtlasShortcut (Join-Path $startMenuDir 'Arreter Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$stopScript`"" 'Arreter le serveur Atlas' $iconPath
+New-AtlasShortcut (Join-Path $startMenuDir 'Mettre a jour Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$updateScript`"" 'Mettre a jour Atlas' $iconPath
+New-AtlasShortcut (Join-Path $startMenuDir 'Desinstaller Atlas.lnk') 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`"" 'Desinstaller Atlas' $iconPath
 
 $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AtlasAssistant'
 New-Item -Path $regPath -Force | Out-Null
 Set-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'Atlas — Assistant Stratégique'
 Set-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value '1.0.0-mvp'
 Set-ItemProperty -Path $regPath -Name 'Publisher' -Value 'Exaucé Jackson L.'
+if (Test-Path $iconPath) { Set-ItemProperty -Path $regPath -Name 'DisplayIcon' -Value "$iconPath,0" }
 Set-ItemProperty -Path $regPath -Name 'InstallLocation' -Value $InstallRoot
 Set-ItemProperty -Path $regPath -Name 'UninstallString' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`""
 

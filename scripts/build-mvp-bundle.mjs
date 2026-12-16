@@ -94,19 +94,18 @@ if (iscc) {
   ];
   const csc = cscCandidates.find((p) => fs.existsSync(p));
   if (csc) {
-    execFileSync(
-      csc,
-      [
-        '/nologo',
-        '/optimize+',
-        '/target:exe',
-        `/out:${EXE_PATH}`,
-        '/reference:System.IO.Compression.FileSystem.dll',
-        `/resource:${ZIP_PATH},AtlasMvpZip`,
-        path.join(ROOT_DIR, 'installer', 'AtlasSetupBootstrapper.cs'),
-      ],
-      { stdio: 'inherit' },
-    );
+    const winIcon = path.join(ROOT_DIR, 'installer', 'atlas.ico');
+    const cscArgs = [
+      '/nologo',
+      '/optimize+',
+      '/target:exe',
+      `/out:${EXE_PATH}`,
+      ...(fs.existsSync(winIcon) ? [`/win32icon:${winIcon}`] : []),
+      '/reference:System.IO.Compression.FileSystem.dll',
+      `/resource:${ZIP_PATH},AtlasMvpZip`,
+      path.join(ROOT_DIR, 'installer', 'AtlasSetupBootstrapper.cs'),
+    ];
+    execFileSync(csc, cscArgs, { stdio: 'inherit' });
     const exeSizeKb = (fs.statSync(EXE_PATH).size / 1024).toFixed(1);
     console.log(`Standalone EXE created: ${EXE_PATH} (${exeSizeKb} KB)`);
   }
