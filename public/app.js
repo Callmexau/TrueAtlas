@@ -163,29 +163,43 @@ const els = {
   btnExportDocument: document.getElementById('btnExportDocument'),
   btnCognitiveMap: document.getElementById('btnCognitiveMap'),
   cognitiveMapModal: document.getElementById('cognitiveMapModal'),
+  cognitiveMapModalCard: document.getElementById('cognitiveMapModalCard'),
   btnCloseCognitiveMap: document.getElementById('btnCloseCognitiveMap'),
   cognitiveMapForm: document.getElementById('cognitiveMapForm'),
   cognitiveMapModes: document.querySelectorAll('.cognitive-map-mode'),
   cognitiveMapIdeaLabel: document.getElementById('cognitiveMapIdeaLabel'),
   cognitiveMapIdea: document.getElementById('cognitiveMapIdea'),
+  btnMapToggleContext: document.getElementById('btnMapToggleContext'),
+  cognitiveMapContextGroup: document.getElementById('cognitiveMapContextGroup'),
   cognitiveMapContextLabel: document.getElementById('cognitiveMapContextLabel'),
   cognitiveMapContext: document.getElementById('cognitiveMapContext'),
   cognitiveMapLocalContextOption: document.getElementById('cognitiveMapLocalContextOption'),
   cognitiveMapIncludeAtlasContext: document.getElementById('cognitiveMapIncludeAtlasContext'),
   cognitiveMapStatus: document.getElementById('cognitiveMapStatus'),
+  btnMapCancelEdit: document.getElementById('btnMapCancelEdit'),
   btnGenerateCognitiveMap: document.getElementById('btnGenerateCognitiveMap'),
   cognitiveMapOutput: document.getElementById('cognitiveMapOutput'),
   cognitiveMapResultTitle: document.getElementById('cognitiveMapResultTitle'),
   cognitiveMapSummary: document.getElementById('cognitiveMapSummary'),
   cognitiveMapModel: document.getElementById('cognitiveMapModel'),
+  btnMapToggleForm: document.getElementById('btnMapToggleForm'),
+  btnMapToggleInsights: document.getElementById('btnMapToggleInsights'),
+  cognitiveMapInsights: document.getElementById('cognitiveMapInsights'),
+  btnMapCloseInsights: document.getElementById('btnMapCloseInsights'),
   cognitiveMapCanvas: document.getElementById('cognitiveMapCanvas'),
   cognitiveMapSvg: document.getElementById('cognitiveMapSvg'),
+  cognitiveMapQuickType: document.getElementById('cognitiveMapQuickType'),
+  cognitiveMapQuickTitle: document.getElementById('cognitiveMapQuickTitle'),
+  cognitiveMapQuickDesc: document.getElementById('cognitiveMapQuickDesc'),
   cognitiveMapNodeTitle: document.getElementById('cognitiveMapNodeTitle'),
   cognitiveMapNodeDescription: document.getElementById('cognitiveMapNodeDescription'),
   cognitiveMapRecommendations: document.getElementById('cognitiveMapRecommendations'),
   cognitiveMapQuestionsSection: document.getElementById('cognitiveMapQuestionsSection'),
   cognitiveMapQuestions: document.getElementById('cognitiveMapQuestions'),
+  btnMapPanLeft: document.getElementById('btnMapPanLeft'),
+  btnMapPanRight: document.getElementById('btnMapPanRight'),
   btnMapZoomOut: document.getElementById('btnMapZoomOut'),
+  cognitiveMapZoomValue: document.getElementById('cognitiveMapZoomValue'),
   btnMapZoomReset: document.getElementById('btnMapZoomReset'),
   btnMapZoomIn: document.getElementById('btnMapZoomIn'),
   standbyStatus: document.getElementById('standbyStatus'),
@@ -1478,6 +1492,8 @@ function connectEventsSocket() {
         setCognitiveMapMode(COGNITIVE_MAP_MODE_CONTENT[msg.mode] ? msg.mode : 'mind');
         els.cognitiveMapIdea.value = typeof msg.idea === 'string' ? msg.idea : '';
         els.cognitiveMapContext.value = typeof msg.context === 'string' ? msg.context : '';
+        setCognitiveMapContextExpanded(Boolean(els.cognitiveMapContext.value.trim()));
+        setCognitiveMapEditing(true);
       } else if (msg.type === 'show_holoform') {
         const nextMode = ['abstract', 'planet', 'face', 'walker'].includes(msg.mode) ? msg.mode : 'abstract';
         showHoloformStage(nextMode, {
@@ -3099,7 +3115,35 @@ const COGNITIVE_NODE_TYPE_LABELS = {
 const COGNITIVE_MAP_SVG_NS = 'http://www.w3.org/2000/svg';
 let cognitiveMapMode = 'mind';
 let cognitiveMapZoom = 1;
+let cognitiveMapPanX = 0;
+let cognitiveMapPanY = 0;
 let cognitiveMapDimensions = null;
+let cognitiveMapDragMoved = false;
+
+function setCognitiveMapContextExpanded(expanded) {
+  if (!els.cognitiveMapContextGroup || !els.btnMapToggleContext) return;
+  els.cognitiveMapContextGroup.classList.toggle('hidden', !expanded);
+  els.btnMapToggleContext.setAttribute('aria-expanded', String(expanded));
+  els.btnMapToggleContext.textContent = expanded
+    ? '− Masquer le contexte'
+    : '+ Ajouter du contexte (facultatif)';
+}
+
+function setCognitiveMapEditing(editing) {
+  const hasMap = Boolean(cognitiveMapDimensions);
+  els.cognitiveMapModalCard?.classList.toggle('has-map', hasMap);
+  els.cognitiveMapModalCard?.classList.toggle('is-editing-map', Boolean(editing));
+  els.btnMapCancelEdit?.classList.toggle('hidden', !hasMap || !editing);
+  if (editing) {
+    els.cognitiveMapIdea?.focus();
+  }
+}
+
+function setCognitiveMapInsightsOpen(open) {
+  if (!els.cognitiveMapInsights || !els.btnMapToggleInsights) return;
+  els.cognitiveMapInsights.classList.toggle('hidden', !open);
+  els.btnMapToggleInsights.setAttribute('aria-expanded', String(open));
+}
 
 function setCognitiveMapMode(mode) {
   const content = COGNITIVE_MAP_MODE_CONTENT[mode];
@@ -3117,11 +3161,17 @@ function setCognitiveMapMode(mode) {
   const isKnowledgeMap = mode === 'knowledge';
   els.cognitiveMapLocalContextOption.classList.toggle('hidden', !isKnowledgeMap);
   if (!isKnowledgeMap) els.cognitiveMapIncludeAtlasContext.checked = false;
+  if (isKnowledgeMap) setCognitiveMapContextExpanded(true);
 }
 
 function openCognitiveMap() {
   els.cognitiveMapModal.classList.remove('hidden');
-  els.cognitiveMapIdea.focus();
+  if (cognitiveMapDimensions) {
+    setCognitiveMapEditing(false);
+    requestAnimationFrame(() => fitCognitiveMap());
+  } else {
+    setCognitiveMapEditing(true);
+  }
 }
 
 function closeCognitiveMap() {
@@ -3137,7 +3187,7 @@ function createCognitiveSvgElement(tag, attributes = {}) {
   return element;
 }
 
-function wrapCognitiveNodeLabel(label, maxLength = 21) {
+function wrapCognitiveNodeLabel(label, maxLength = 24) {
   const words = String(label).split(/\s+/);
   const lines = [];
   let current = '';
@@ -3158,60 +3208,181 @@ function wrapCognitiveNodeLabel(label, maxLength = 21) {
   return lines;
 }
 
+function updateCognitiveMapQuickNode(node, fallbackDescription = '') {
+  const typeLabel = COGNITIVE_NODE_TYPE_LABELS[node?.type] || 'Élément';
+  const label = node?.label || 'Sélectionne un nœud';
+  const desc = node?.description || fallbackDescription || 'Aucun détail supplémentaire.';
+  els.cognitiveMapNodeTitle.textContent = label;
+  els.cognitiveMapNodeDescription.textContent = desc;
+  if (els.cognitiveMapQuickType) els.cognitiveMapQuickType.textContent = typeLabel;
+  if (els.cognitiveMapQuickTitle) els.cognitiveMapQuickTitle.textContent = label;
+  if (els.cognitiveMapQuickDesc) els.cognitiveMapQuickDesc.textContent = desc;
+}
+
 function showCognitiveMapNode(node, group) {
+  if (cognitiveMapDragMoved) return;
   els.cognitiveMapSvg.querySelectorAll('.cognitive-map-node.selected')
     .forEach((item) => item.classList.remove('selected'));
   group.classList.add('selected');
-  els.cognitiveMapNodeTitle.textContent = node.label;
-  els.cognitiveMapNodeDescription.textContent = node.description || 'Aucun détail supplémentaire.';
+  updateCognitiveMapQuickNode(node);
+}
+
+function computeCognitiveSubtreeLayout(nodes, links, { useBilateral = true } = {}) {
+  const root = nodes[0];
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const childrenMap = new Map(nodes.map((node) => [node.id, []]));
+  const attached = new Set([root.id]);
+
+  // Construire l'arbre couvrant principal en conservant l'ordre des nœuds
+  for (const link of links) {
+    if (!nodeById.has(link.source) || !nodeById.has(link.target)) continue;
+    if (attached.has(link.target)) continue;
+    if (attached.has(link.source)) {
+      childrenMap.get(link.source).push(link.target);
+      attached.add(link.target);
+    }
+  }
+  // Passes complémentaires si certains liens apparaissaient avant leur parent dans la liste
+  for (let pass = 0; pass < nodes.length; pass += 1) {
+    let added = false;
+    for (const link of links) {
+      if (!nodeById.has(link.source) || !nodeById.has(link.target)) continue;
+      if (attached.has(link.source) && !attached.has(link.target)) {
+        childrenMap.get(link.source).push(link.target);
+        attached.add(link.target);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  for (const node of nodes) {
+    if (!attached.has(node.id)) {
+      childrenMap.get(root.id).push(node.id);
+      attached.add(node.id);
+    }
+  }
+
+  const nodeWidth = 204;
+  const nodeHeight = 76;
+  const columnGap = 136;
+  const vGap = 22;
+  const branchGap = 30;
+
+  const spanCache = new Map();
+  function measureSubtreeSpan(nodeId) {
+    if (spanCache.has(nodeId)) return spanCache.get(nodeId);
+    const children = childrenMap.get(nodeId) || [];
+    if (children.length === 0) {
+      spanCache.set(nodeId, nodeHeight);
+      return nodeHeight;
+    }
+    let total = 0;
+    children.forEach((childId, idx) => {
+      if (idx > 0) total += vGap;
+      total += measureSubtreeSpan(childId);
+    });
+    const span = Math.max(nodeHeight, total);
+    spanCache.set(nodeId, span);
+    return span;
+  }
+
+  const rootChildren = childrenMap.get(root.id) || [];
+  const rightBranches = [];
+  const leftBranches = [];
+
+  if (useBilateral && rootChildren.length >= 3) {
+    let rightWeight = 0;
+    let leftWeight = 0;
+    const sorted = [...rootChildren].sort((a, b) => measureSubtreeSpan(b) - measureSubtreeSpan(a));
+    for (const childId of sorted) {
+      const w = measureSubtreeSpan(childId);
+      if (rightWeight <= leftWeight) {
+        rightBranches.push(childId);
+        rightWeight += w + branchGap;
+      } else {
+        leftBranches.push(childId);
+        leftWeight += w + branchGap;
+      }
+    }
+  } else {
+    rightBranches.push(...rootChildren);
+  }
+
+  const rawPositions = new Map();
+
+  function placeSubtree(nodeId, depth, dir, topY) {
+    const span = measureSubtreeSpan(nodeId);
+    const x = dir * depth * (nodeWidth + columnGap);
+    const y = topY + (span - nodeHeight) / 2;
+    rawPositions.set(nodeId, { x, y });
+    const children = childrenMap.get(nodeId) || [];
+    let childY = topY;
+    for (const childId of children) {
+      const childSpan = measureSubtreeSpan(childId);
+      placeSubtree(childId, depth + 1, dir, childY);
+      childY += childSpan + vGap;
+    }
+  }
+
+  function measureSideHeight(branchIds) {
+    if (!branchIds.length) return nodeHeight;
+    return branchIds.reduce((sum, id, idx) => sum + measureSubtreeSpan(id) + (idx > 0 ? branchGap : 0), 0);
+  }
+
+  const rightHeight = measureSideHeight(rightBranches);
+  const leftHeight = measureSideHeight(leftBranches);
+  const totalHeight = Math.max(nodeHeight, rightHeight, leftHeight);
+
+  rawPositions.set(root.id, { x: 0, y: (totalHeight - nodeHeight) / 2 });
+
+  let cursorRight = (totalHeight - rightHeight) / 2;
+  for (const childId of rightBranches) {
+    placeSubtree(childId, 1, 1, cursorRight);
+    cursorRight += measureSubtreeSpan(childId) + branchGap;
+  }
+
+  let cursorLeft = (totalHeight - leftHeight) / 2;
+  for (const childId of leftBranches) {
+    placeSubtree(childId, 1, -1, cursorLeft);
+    cursorLeft += measureSubtreeSpan(childId) + branchGap;
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const pos of rawPositions.values()) {
+    minX = Math.min(minX, pos.x);
+    maxX = Math.max(maxX, pos.x + nodeWidth);
+    minY = Math.min(minY, pos.y);
+    maxY = Math.max(maxY, pos.y + nodeHeight);
+  }
+
+  const padX = 56;
+  const padY = 44;
+  const positions = new Map();
+  for (const [id, pos] of rawPositions) {
+    positions.set(id, {
+      x: pos.x - minX + padX,
+      y: pos.y - minY + padY,
+    });
+  }
+
+  return {
+    positions,
+    nodeWidth,
+    nodeHeight,
+    width: maxX - minX + padX * 2,
+    height: maxY - minY + padY * 2,
+  };
 }
 
 function renderCognitiveMap(map) {
   const nodes = map.nodes;
   const root = nodes[0];
-  const levelById = new Map([[root.id, 0]]);
-  for (let pass = 0; pass < nodes.length; pass += 1) {
-    let changed = false;
-    for (const link of map.links) {
-      const sourceLevel = levelById.get(link.source);
-      if (sourceLevel !== undefined && !levelById.has(link.target)) {
-        levelById.set(link.target, Math.min(4, sourceLevel + 1));
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-  for (const node of nodes) {
-    if (!levelById.has(node.id)) levelById.set(node.id, 1);
-  }
-
-  const levels = new Map();
-  for (const node of nodes) {
-    const level = levelById.get(node.id);
-    if (!levels.has(level)) levels.set(level, []);
-    levels.get(level).push(node);
-  }
-  const maxLevel = Math.max(...levels.keys());
-  const maxRows = Math.max(...[...levels.values()].map((items) => items.length));
-  const nodeWidth = 176;
-  const nodeHeight = 82;
-  const columnGap = 54;
-  const width = 64 + (maxLevel + 1) * (nodeWidth + columnGap);
-  const height = Math.max(500, 70 + maxRows * 126);
-  const positions = new Map();
-
-  for (const [level, items] of levels) {
-    const span = height - nodeHeight - 80;
-    items.forEach((node, index) => {
-      const y = items.length === 1
-        ? (height - nodeHeight) / 2
-        : 40 + index * (span / (items.length - 1));
-      positions.set(node.id, {
-        x: 32 + level * (nodeWidth + columnGap),
-        y,
-      });
-    });
-  }
+  const { positions, nodeWidth, nodeHeight, width, height } = computeCognitiveSubtreeLayout(nodes, map.links, {
+    useBilateral: true,
+  });
 
   const svg = els.cognitiveMapSvg;
   svg.replaceChildren();
@@ -3236,20 +3407,46 @@ function renderCognitiveMap(map) {
   for (const link of map.links) {
     const source = positions.get(link.source);
     const target = positions.get(link.target);
-    const sourceIsLeft = source.x <= target.x;
-    const x1 = source.x + (sourceIsLeft ? nodeWidth : 0);
-    const x2 = target.x + (sourceIsLeft ? 0 : nodeWidth);
-    const y1 = source.y + nodeHeight / 2;
-    const y2 = target.y + nodeHeight / 2;
-    const middle = (x1 + x2) / 2;
+    if (!source || !target) continue;
+    const sameColumn = Math.abs(source.x - target.x) < 12;
+    let x1;
+    let x2;
+    let y1;
+    let y2;
+    let pathD;
+    let labelX;
+    let labelY;
+
+    if (sameColumn) {
+      const sourceIsAbove = source.y <= target.y;
+      x1 = source.x + nodeWidth / 2;
+      x2 = target.x + nodeWidth / 2;
+      y1 = source.y + (sourceIsAbove ? nodeHeight : 0);
+      y2 = target.y + (sourceIsAbove ? 0 : nodeHeight);
+      const curveOffset = 38;
+      pathD = `M ${x1} ${y1} C ${x1 - curveOffset} ${(y1 + y2) / 2}, ${x2 - curveOffset} ${(y1 + y2) / 2}, ${x2} ${y2}`;
+      labelX = x1 - 24;
+      labelY = (y1 + y2) / 2;
+    } else {
+      const sourceIsLeft = source.x <= target.x;
+      x1 = source.x + (sourceIsLeft ? nodeWidth : 0);
+      x2 = target.x + (sourceIsLeft ? 0 : nodeWidth);
+      y1 = source.y + nodeHeight / 2;
+      y2 = target.y + nodeHeight / 2;
+      const middle = (x1 + x2) / 2;
+      pathD = `M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`;
+      labelX = x1 * 0.42 + x2 * 0.58;
+      labelY = y1 * 0.42 + y2 * 0.58 - 6;
+    }
+
     linksGroup.appendChild(createCognitiveSvgElement('path', {
-      d: `M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`,
+      d: pathD,
       class: `cognitive-map-link cognitive-map-link-${link.kind}`,
       'marker-end': 'url(#cognitive-map-arrow)',
     }));
     const linkLabel = createCognitiveSvgElement('text', {
-      x: middle,
-      y: (y1 + y2) / 2 - 5,
+      x: labelX,
+      y: labelY,
       class: 'cognitive-map-link-label',
       'text-anchor': 'middle',
     });
@@ -3327,29 +3524,77 @@ function renderCognitiveMap(map) {
   }
   els.cognitiveMapQuestionsSection.classList.toggle('hidden', map.questions.length === 0);
   els.cognitiveMapOutput.classList.remove('hidden');
-  els.cognitiveMapNodeTitle.textContent = root.label;
-  els.cognitiveMapNodeDescription.textContent = root.description || map.summary;
+  updateCognitiveMapQuickNode(root, map.summary);
   nodesGroup.querySelector('.cognitive-map-node')?.classList.add('selected');
   cognitiveMapDimensions = { width, height };
-  cognitiveMapZoom = 1;
-  updateCognitiveMapZoom();
+  setCognitiveMapInsightsOpen(false);
+  setCognitiveMapEditing(false);
+  requestAnimationFrame(() => fitCognitiveMap());
 }
 
 function updateCognitiveMapZoom() {
   if (!cognitiveMapDimensions) return;
-  els.cognitiveMapSvg.style.width = `${Math.round(cognitiveMapDimensions.width * cognitiveMapZoom)}px`;
-  els.cognitiveMapSvg.style.height = `${Math.round(cognitiveMapDimensions.height * cognitiveMapZoom)}px`;
+  els.cognitiveMapSvg.style.width = `${cognitiveMapDimensions.width}px`;
+  els.cognitiveMapSvg.style.height = `${cognitiveMapDimensions.height}px`;
+  els.cognitiveMapSvg.style.transform = `translate3d(${Math.round(cognitiveMapPanX)}px, ${Math.round(cognitiveMapPanY)}px, 0) scale(${cognitiveMapZoom})`;
+  if (els.cognitiveMapZoomValue) {
+    els.cognitiveMapZoomValue.textContent = `${Math.round(cognitiveMapZoom * 100)}%`;
+  }
 }
 
-function zoomCognitiveMap(delta) {
-  cognitiveMapZoom = Math.max(0.55, Math.min(1.6, cognitiveMapZoom + delta));
+function clampCognitiveMapPan() {
+  if (!cognitiveMapDimensions || !els.cognitiveMapCanvas) return;
+  const viewW = els.cognitiveMapCanvas.clientWidth || 600;
+  const viewH = els.cognitiveMapCanvas.clientHeight || 400;
+  const scaledW = cognitiveMapDimensions.width * cognitiveMapZoom;
+  const scaledH = cognitiveMapDimensions.height * cognitiveMapZoom;
+  const pad = 100;
+  const minX = Math.min(viewW - scaledW - 24, viewW / 2 - scaledW + pad);
+  const maxX = Math.max(24, viewW / 2 - pad);
+  const minY = Math.min(viewH - scaledH - 24, viewH / 2 - scaledH + pad);
+  const maxY = Math.max(24, viewH / 2 - pad);
+  cognitiveMapPanX = Math.max(minX, Math.min(maxX, cognitiveMapPanX));
+  cognitiveMapPanY = Math.max(minY, Math.min(maxY, cognitiveMapPanY));
+}
+
+function panCognitiveMap(dx, dy) {
+  if (!cognitiveMapDimensions) return;
+  cognitiveMapPanX += dx;
+  cognitiveMapPanY += dy;
+  clampCognitiveMapPan();
   updateCognitiveMapZoom();
 }
 
+function zoomCognitiveMapAt(nextZoom, clientX = null, clientY = null) {
+  if (!cognitiveMapDimensions || !els.cognitiveMapCanvas) return;
+  const clamped = Math.max(0.22, Math.min(2.5, nextZoom));
+  const rect = els.cognitiveMapCanvas.getBoundingClientRect();
+  const anchorX = clientX === null ? rect.width / 2 : clientX - rect.left;
+  const anchorY = clientY === null ? rect.height / 2 : clientY - rect.top;
+  const worldX = (anchorX - cognitiveMapPanX) / cognitiveMapZoom;
+  const worldY = (anchorY - cognitiveMapPanY) / cognitiveMapZoom;
+  cognitiveMapZoom = clamped;
+  cognitiveMapPanX = anchorX - worldX * cognitiveMapZoom;
+  cognitiveMapPanY = anchorY - worldY * cognitiveMapZoom;
+  clampCognitiveMapPan();
+  updateCognitiveMapZoom();
+}
+
+function zoomCognitiveMap(delta) {
+  zoomCognitiveMapAt(cognitiveMapZoom + delta);
+}
+
 function fitCognitiveMap() {
-  if (!cognitiveMapDimensions) return;
-  const availableWidth = Math.max(320, els.cognitiveMapCanvas.clientWidth - 24);
-  cognitiveMapZoom = Math.min(1, availableWidth / cognitiveMapDimensions.width);
+  if (!cognitiveMapDimensions || !els.cognitiveMapCanvas) return;
+  const viewW = Math.max(320, els.cognitiveMapCanvas.clientWidth);
+  const viewH = Math.max(280, els.cognitiveMapCanvas.clientHeight);
+  const availableW = Math.max(240, viewW - 64);
+  const availableH = Math.max(200, viewH - 96);
+  const scaleX = availableW / cognitiveMapDimensions.width;
+  const scaleY = availableH / cognitiveMapDimensions.height;
+  cognitiveMapZoom = Math.max(0.22, Math.min(1.08, Math.min(scaleX, scaleY)));
+  cognitiveMapPanX = (viewW - cognitiveMapDimensions.width * cognitiveMapZoom) / 2;
+  cognitiveMapPanY = Math.max(24, (viewH - cognitiveMapDimensions.height * cognitiveMapZoom - 34) / 2);
   updateCognitiveMapZoom();
 }
 
@@ -4320,9 +4565,92 @@ for (const modeButton of els.cognitiveMapModes) {
   modeButton.addEventListener('click', () => setCognitiveMapMode(modeButton.dataset.mapMode));
 }
 els.cognitiveMapForm?.addEventListener('submit', submitCognitiveMap);
-els.btnMapZoomOut?.addEventListener('click', () => zoomCognitiveMap(-0.15));
-els.btnMapZoomIn?.addEventListener('click', () => zoomCognitiveMap(0.15));
+els.btnMapToggleContext?.addEventListener('click', () => {
+  const expanded = els.btnMapToggleContext.getAttribute('aria-expanded') === 'true';
+  setCognitiveMapContextExpanded(!expanded);
+});
+els.btnMapToggleForm?.addEventListener('click', () => setCognitiveMapEditing(true));
+els.btnMapCancelEdit?.addEventListener('click', () => setCognitiveMapEditing(false));
+els.btnMapToggleInsights?.addEventListener('click', () => {
+  const open = els.btnMapToggleInsights.getAttribute('aria-expanded') === 'true';
+  setCognitiveMapInsightsOpen(!open);
+});
+els.btnMapCloseInsights?.addEventListener('click', () => setCognitiveMapInsightsOpen(false));
+els.btnMapPanLeft?.addEventListener('click', () => panCognitiveMap(180, 0));
+els.btnMapPanRight?.addEventListener('click', () => panCognitiveMap(-180, 0));
+els.btnMapZoomOut?.addEventListener('click', () => zoomCognitiveMap(-0.18));
+els.btnMapZoomIn?.addEventListener('click', () => zoomCognitiveMap(0.18));
 els.btnMapZoomReset?.addEventListener('click', fitCognitiveMap);
+
+if (els.cognitiveMapCanvas) {
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragLastX = 0;
+  let dragLastY = 0;
+  let activePointerId = null;
+
+  els.cognitiveMapCanvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || event.target.closest('.cognitive-map-quick-node')) return;
+    activePointerId = event.pointerId;
+    dragStartX = event.clientX;
+    dragStartY = event.clientY;
+    dragLastX = event.clientX;
+    dragLastY = event.clientY;
+    cognitiveMapDragMoved = false;
+    els.cognitiveMapCanvas.classList.add('is-panning');
+    try { els.cognitiveMapCanvas.setPointerCapture(event.pointerId); } catch {}
+  });
+
+  els.cognitiveMapCanvas.addEventListener('pointermove', (event) => {
+    if (activePointerId !== event.pointerId) return;
+    const dx = event.clientX - dragLastX;
+    const dy = event.clientY - dragLastY;
+    dragLastX = event.clientX;
+    dragLastY = event.clientY;
+    if (Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY) > 5) {
+      cognitiveMapDragMoved = true;
+    }
+    panCognitiveMap(dx, dy);
+  });
+
+  const endMapPan = (event) => {
+    if (activePointerId !== event.pointerId) return;
+    activePointerId = null;
+    els.cognitiveMapCanvas.classList.remove('is-panning');
+    window.setTimeout(() => { cognitiveMapDragMoved = false; }, 0);
+  };
+  els.cognitiveMapCanvas.addEventListener('pointerup', endMapPan);
+  els.cognitiveMapCanvas.addEventListener('pointercancel', endMapPan);
+
+  els.cognitiveMapCanvas.addEventListener('wheel', (event) => {
+    if (!cognitiveMapDimensions) return;
+    event.preventDefault();
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+      const shiftAmount = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
+      panCognitiveMap(-shiftAmount, 0);
+      return;
+    }
+    const factor = event.deltaY < 0 ? 1.12 : 0.89;
+    zoomCognitiveMapAt(cognitiveMapZoom * factor, event.clientX, event.clientY);
+  }, { passive: false });
+
+  els.cognitiveMapCanvas.addEventListener('keydown', (event) => {
+    if (!cognitiveMapDimensions) return;
+    if (event.key === 'ArrowLeft') { event.preventDefault(); panCognitiveMap(120, 0); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); panCognitiveMap(-120, 0); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); panCognitiveMap(0, 100); }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); panCognitiveMap(0, -100); }
+    else if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomCognitiveMap(0.18); }
+    else if (event.key === '-') { event.preventDefault(); zoomCognitiveMap(-0.18); }
+    else if (event.key === '0') { event.preventDefault(); fitCognitiveMap(); }
+  });
+}
+
+window.addEventListener('resize', () => {
+  if (cognitiveMapDimensions && els.cognitiveMapModal && !els.cognitiveMapModal.classList.contains('hidden')) {
+    fitCognitiveMap();
+  }
+});
 window.addEventListener('beforeunload', (event) => {
   if (state.recordingStarting || state.mediaRecorder?.state === 'recording') {
     event.preventDefault();

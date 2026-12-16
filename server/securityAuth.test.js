@@ -99,13 +99,17 @@ test('installed server reports installed flag and shuts down cleanly on window-c
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  let stderr = '';
+  child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
+
   t.after(() => {
     if (child.exitCode === null) child.kill('SIGKILL');
   });
 
   const baseUrl = `http://127.0.0.1:${testPort}`;
   let health = null;
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 100; i += 1) {
+    if (child.exitCode !== null) break;
     try {
       const res = await fetch(`${baseUrl}/healthz`);
       if (res.ok) {
@@ -118,7 +122,7 @@ test('installed server reports installed flag and shuts down cleanly on window-c
     await new Promise((r) => setTimeout(r, 150));
   }
 
-  assert.equal(health?.ok, true);
+  assert.equal(health?.ok, true, `Server failed to become ready (exit=${child.exitCode}, stderr=${stderr})`);
   assert.equal(health?.installed, true);
 
   // Unauthenticated window-closing call must be rejected

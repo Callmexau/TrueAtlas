@@ -145,7 +145,9 @@
   <header class="topbar">
     <div class="brand">
       <button class="brand-home-btn" id="btnHome" type="button" aria-label="Accueil Atlas" title="Accueil Atlas (revenir à l'holoforme)">
-        <img class="brand-logo" src="/atlas-logo.png" alt="" width="24" height="24" />
+        <span class="brand-logo-badge" aria-hidden="true">
+          <img class="brand-logo" src="/atlas-logo.png?v=2" alt="Logo Atlas" width="30" height="30" />
+        </span>
         <h1>Atlas</h1>
       </button>
     </div>
@@ -590,11 +592,11 @@
   </div>
 
   <div class="modal-backdrop hidden" id="cognitiveMapModal">
-    <section class="modal cognitive-map-modal" role="dialog" aria-modal="true" aria-labelledby="cognitiveMapTitle">
+    <section class="modal cognitive-map-modal" id="cognitiveMapModalCard" role="dialog" aria-modal="true" aria-labelledby="cognitiveMapTitle">
       <header class="modal-header">
         <div>
           <h2 id="cognitiveMapTitle">CARTOGRAPHIE COGNITIVE</h2>
-          <p class="hint">Transforme une idée en carte visuelle, puis explore les connexions et pistes proposées par Atlas.</p>
+          <p class="hint">Transforme une idée en carte mentale interactive.</p>
         </div>
         <button class="btn-close" id="btnCloseCognitiveMap" type="button" aria-label="Fermer">✕</button>
       </header>
@@ -609,45 +611,70 @@
           <label for="cognitiveMapIdea" id="cognitiveMapIdeaLabel">Quelle idée veux-tu explorer ?</label>
           <textarea id="cognitiveMapIdea" maxlength="3000" rows="2" required
             placeholder="Ex. Créer un service de livraison locale pour les commerces de Brazzaville…"></textarea>
-          <label for="cognitiveMapContext" id="cognitiveMapContextLabel">Contexte complémentaire <span>(facultatif)</span></label>
-          <textarea id="cognitiveMapContext" maxlength="7000" rows="2"
-            placeholder="Ajoute des faits, personnes, projets, événements, modules, tâches ou contraintes à relier…"></textarea>
-          <div class="cognitive-map-local-context hidden" id="cognitiveMapLocalContextOption">
-            <label>
-              <input id="cognitiveMapIncludeAtlasContext" type="checkbox" />
-              Inclure les mémoires, tâches et événements enregistrés dans Atlas
-            </label>
-            <p>En cochant cette option, ces données locales seront ajoutées au contexte envoyé au fournisseur IA configuré.</p>
+          <div class="cognitive-map-context-row">
+            <button type="button" class="btn-ghost compact" id="btnMapToggleContext" aria-expanded="false">+ Ajouter du contexte (facultatif)</button>
+          </div>
+          <div class="cognitive-map-context-group hidden" id="cognitiveMapContextGroup">
+            <label for="cognitiveMapContext" id="cognitiveMapContextLabel">Contexte complémentaire <span>(facultatif)</span></label>
+            <textarea id="cognitiveMapContext" maxlength="7000" rows="2"
+              placeholder="Ajoute des faits, personnes, projets, événements, modules, tâches ou contraintes à relier…"></textarea>
+            <div class="cognitive-map-local-context hidden" id="cognitiveMapLocalContextOption">
+              <label>
+                <input id="cognitiveMapIncludeAtlasContext" type="checkbox" />
+                Inclure les mémoires, tâches et événements enregistrés dans Atlas
+              </label>
+              <p>En cochant cette option, ces données locales seront ajoutées au contexte envoyé au fournisseur IA configuré.</p>
+            </div>
           </div>
           <p class="cognitive-map-privacy">
-            Le contexte saisi n’est pas enregistré par Atlas. Il sera envoyé au fournisseur IA configuré; sans API cloud, Atlas essaiera Ollama local.
-            Pour un projet, colle toi-même les éléments à analyser : Atlas ne lit pas tes fichiers automatiquement.
+            Non enregistré localement · Envoyé uniquement au fournisseur IA configuré (ou Ollama local).
           </p>
           <div class="cognitive-map-submit">
             <span id="cognitiveMapStatus" role="status" aria-live="polite">Choisis un mode, décris ton sujet et lance l’analyse.</span>
-            <button class="btn-primary" id="btnGenerateCognitiveMap" type="submit">Analyser et cartographier</button>
+            <div class="cognitive-map-submit-actions">
+              <button type="button" class="btn-ghost compact hidden" id="btnMapCancelEdit">Voir la carte</button>
+              <button class="btn-primary" id="btnGenerateCognitiveMap" type="submit">Analyser et cartographier</button>
+            </div>
           </div>
         </form>
         <section class="cognitive-map-output hidden" id="cognitiveMapOutput" aria-live="polite">
           <header class="cognitive-map-summary">
-            <div>
+            <div class="cognitive-map-summary-text">
               <h3 id="cognitiveMapResultTitle"></h3>
               <p id="cognitiveMapSummary"></p>
             </div>
-            <span id="cognitiveMapModel" class="panel-code"></span>
+            <div class="cognitive-map-summary-actions">
+              <span id="cognitiveMapModel" class="panel-code"></span>
+              <button type="button" class="btn-ghost compact" id="btnMapToggleForm">Modifier</button>
+              <button type="button" class="btn-ghost compact" id="btnMapToggleInsights" aria-expanded="false">Pistes</button>
+            </div>
           </header>
           <div class="cognitive-map-workbench">
             <div class="cognitive-map-visual">
               <div class="cognitive-map-toolbar" aria-label="Contrôles de la carte">
-                <button type="button" class="btn-ghost compact" id="btnMapZoomOut" aria-label="Réduire la carte">−</button>
-                <button type="button" class="btn-ghost compact" id="btnMapZoomReset">Ajuster</button>
-                <button type="button" class="btn-ghost compact" id="btnMapZoomIn" aria-label="Agrandir la carte">+</button>
+                <button type="button" class="btn-ghost compact" id="btnMapPanLeft" aria-label="Déplacer la carte vers la gauche" title="Déplacer à gauche (←)">←</button>
+                <button type="button" class="btn-ghost compact" id="btnMapPanRight" aria-label="Déplacer la carte vers la droite" title="Déplacer à droite (→)">→</button>
+                <span class="cognitive-map-toolbar-sep" aria-hidden="true"></span>
+                <button type="button" class="btn-ghost compact" id="btnMapZoomOut" aria-label="Dézoomer la carte" title="Dézoomer (−)">−</button>
+                <span class="cognitive-map-zoom-badge" id="cognitiveMapZoomValue">100%</span>
+                <button type="button" class="btn-ghost compact" id="btnMapZoomIn" aria-label="Zoomer la carte" title="Zoomer (+)">+</button>
+                <button type="button" class="btn-ghost compact" id="btnMapZoomReset" title="Ajuster toute la carte à l'écran">Tout voir</button>
               </div>
-              <div class="cognitive-map-canvas" id="cognitiveMapCanvas">
+              <div class="cognitive-map-canvas" id="cognitiveMapCanvas" tabindex="0" aria-label="Espace interactif de la carte mentale (glisser pour déplacer, molette pour zoomer)">
                 <svg id="cognitiveMapSvg" role="img" aria-label="Carte cognitive interactive"></svg>
+                <div class="cognitive-map-quick-node" id="cognitiveMapQuickNode">
+                  <span class="cognitive-map-quick-type" id="cognitiveMapQuickType">SUJET</span>
+                  <strong id="cognitiveMapQuickTitle">Sélectionne un nœud</strong>
+                  <p id="cognitiveMapQuickDesc">Clique sur un élément pour lire ses détails.</p>
+                </div>
+                <span class="cognitive-map-gesture-hint" aria-hidden="true">Glisser pour déplacer · Molette pour zoomer</span>
               </div>
             </div>
-            <aside class="cognitive-map-insights">
+            <aside class="cognitive-map-insights hidden" id="cognitiveMapInsights">
+              <div class="cognitive-map-insights-head">
+                <span class="panel-code">EXPLORATION</span>
+                <button type="button" class="btn-close compact" id="btnMapCloseInsights" aria-label="Masquer le panneau pistes">✕</button>
+              </div>
               <section class="cognitive-map-node-detail" aria-live="polite">
                 <span class="panel-code">ÉLÉMENT SÉLECTIONNÉ</span>
                 <h4 id="cognitiveMapNodeTitle">Sélectionne un nœud</h4>

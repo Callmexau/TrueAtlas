@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$AcceptTerms,
   [switch]$SkipOptional
 )
@@ -196,7 +196,7 @@ New-AtlasShortcut (Join-Path $startMenuDir 'Desinstaller Atlas.lnk') 'powershell
 $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AtlasAssistant'
 New-Item -Path $regPath -Force | Out-Null
 Set-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'Atlas — Assistant Stratégique'
-Set-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value '1.0.4-mvp'
+Set-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value '1.0.5-mvp'
 Set-ItemProperty -Path $regPath -Name 'Publisher' -Value 'Exaucé Jackson L.'
 if (Test-Path $iconPath) { Set-ItemProperty -Path $regPath -Name 'DisplayIcon' -Value "$iconPath,0" }
 Set-ItemProperty -Path $regPath -Name 'InstallLocation' -Value $InstallRoot
