@@ -5203,6 +5203,28 @@ function setupPlanner() {
   });
 }
 
+// Notifier le serveur local lors de la fermeture complète de la fenêtre applicative
+let sentWindowClosingBeacon = false;
+function notifyWindowClosing() {
+  if (sentWindowClosingBeacon) return;
+  sentWindowClosingBeacon = true;
+  try {
+    state.eventsWs?.close();
+  } catch {
+    // ignore
+  }
+  try {
+    navigator.sendBeacon?.('/api/app/window-closing');
+  } catch {
+    // ignore
+  }
+}
+window.addEventListener('pagehide', notifyWindowClosing);
+window.addEventListener('beforeunload', notifyWindowClosing);
+window.addEventListener('pageshow', () => {
+  sentWindowClosingBeacon = false;
+});
+
 // Boot
 (async function init() {
   startHudClock();

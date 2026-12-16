@@ -123,7 +123,11 @@ app.use((req, res, next) => {
 });
 app.get('/healthz', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, name: 'Atlas' });
+  res.json({
+    ok: true,
+    name: 'Atlas',
+    installed: process.env.ATLAS_INSTALLED_APP === '1',
+  });
 });
 app.get('/', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -203,6 +207,13 @@ app.post('/api/security/emergency-stop', (req, res) => {
 app.post('/api/security/emergency-resume', requireSettingsUnlock, (req, res) => {
   const emergency = resumeFromEmergencyStop({ machineId: req.atlasMachineId });
   res.json({ ok: true, emergency });
+});
+
+app.post('/api/app/window-closing', (_req, res) => {
+  if (process.env.ATLAS_EXIT_ON_WINDOW_CLOSE === '1') {
+    scheduleWindowShutdown(eventClients.size === 0 ? 1500 : 2200);
+  }
+  res.json({ ok: true, exitOnClose: process.env.ATLAS_EXIT_ON_WINDOW_CLOSE === '1' });
 });
 
 app.get('/api/security/machines', requireSettingsUnlock, (_req, res) => {
@@ -965,6 +976,45 @@ const eventsWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 })
 
 const eventClients = new Set();
 const pendingMachineApprovals = new Map();
+let windowShutdownTimer = null;
+let hasSeenEventClient = false;
+let shutdownInProgress = false;
+
+function cancelScheduledWindowShutdown() {
+  if (windowShutdownTimer) {
+    clearTimeout(windowShutdownTimer);
+    windowShutdownTimer = null;
+  }
+}
+
+function shutdownAtlasServer() {
+  if (shutdownInProgress) return;
+  shutdownInProgress = true;
+  cancelScheduledWindowShutdown();
+  console.log('\n  [Atlas] Fenêtre fermée — arrêt complet du moteur Node.js.\n');
+  for (const client of eventClients) {
+    try { client.close(1000, 'Atlas fermé'); } catch {}
+  }
+  try { eventsWss.close(); } catch {}
+  try { liveWss.close(); } catch {}
+  try {
+    server.close(() => process.exit(0));
+  } catch {
+    process.exit(0);
+  }
+  setTimeout(() => process.exit(0), 500).unref();
+}
+
+function scheduleWindowShutdown(delayMs = 2500) {
+  if (process.env.ATLAS_EXIT_ON_WINDOW_CLOSE !== '1' || shutdownInProgress) return;
+  cancelScheduledWindowShutdown();
+  windowShutdownTimer = setTimeout(() => {
+    windowShutdownTimer = null;
+    if (eventClients.size === 0) {
+      shutdownAtlasServer();
+    }
+  }, delayMs);
+}
 
 function finishMachineApproval(requestId, approved) {
   const pending = pendingMachineApprovals.get(requestId);
@@ -975,6 +1025,8 @@ function finishMachineApproval(requestId, approved) {
 }
 
 eventsWss.on('connection', (ws) => {
+  hasSeenEventClient = true;
+  cancelScheduledWindowShutdown();
   eventClients.add(ws);
   ws.on('message', (raw) => {
     if (raw.length > 8192) return;
@@ -995,6 +1047,9 @@ eventsWss.on('connection', (ws) => {
     for (const [requestId, pending] of pendingMachineApprovals) {
       pending.clients.delete(ws);
       if (!pending.clients.size) finishMachineApproval(requestId, false);
+    }
+    if (hasSeenEventClient && eventClients.size === 0) {
+      scheduleWindowShutdown(2800);
     }
   });
 });
