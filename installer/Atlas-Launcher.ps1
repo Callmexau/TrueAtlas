@@ -55,9 +55,20 @@ if (-not (Test-AtlasReady)) {
     -RedirectStandardOutput $stdoutLog `
     -RedirectStandardError $stderrLog
 
-  for ($i = 0; $i -lt 40; $i++) {
-    Start-Sleep -Milliseconds 350
+  for ($i = 0; $i -lt 50; $i++) {
+    Start-Sleep -Milliseconds 400
     if (Test-AtlasReady) { break }
+  }
+
+  if (-not (Test-AtlasReady)) {
+    Add-Type -AssemblyName PresentationFramework
+    [System.Windows.MessageBox]::Show(
+      "Le serveur Atlas n'a pas repondu a temps.`nConsultez le journal : $stderrLog",
+      "Atlas",
+      "OK",
+      "Warning"
+    ) | Out-Null
+    exit 1
   }
 }
 

@@ -1,9 +1,12 @@
-param(
-  [switch]$AcceptTerms
+﻿param(
+  [switch]$AcceptTerms,
+  [switch]$SkipOptional
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+try {
 
 $InstallRoot = Join-Path $env:LOCALAPPDATA 'Atlas'
 $AppDir      = Join-Path $InstallRoot 'app'
@@ -77,16 +80,25 @@ $npmCmd = Join-Path $nodeBinDir 'npm.cmd'
 $env:PATH = "$nodeBinDir;$env:PATH"
 
 # 3. Copier les fichiers propres d'Atlas (en preservant data/ et .env existants)
-Write-Host "[2/5] Copie des fichiers d'Atlas vers $AppDir..." -ForegroundColor Cyan
+# Attention : lorsque l'installateur Inno Setup lance ce script depuis {app},
+# $SourceRoot et $AppDir pointent vers le meme dossier — ne surtout pas supprimer $dst !
 New-Item -ItemType Directory -Force -Path $InstallRoot, $AppDir, $DataDir | Out-Null
+$normalizedSource = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd('\', '/')
+$normalizedApp    = [System.IO.Path]::GetFullPath($AppDir).TrimEnd('\', '/')
+$sameLocation     = [string]::Equals($normalizedSource, $normalizedApp, [System.StringComparison]::OrdinalIgnoreCase)
 
-$copyItems = @('public', 'server', 'installer', 'legal', 'package.json', 'package-lock.json', 'README.md')
-foreach ($item in $copyItems) {
-  $src = Join-Path $SourceRoot $item
-  $dst = Join-Path $AppDir $item
-  if (Test-Path $src) {
-    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
-    Copy-Item -Path $src -Destination $dst -Recurse -Force
+if ($sameLocation) {
+  Write-Host "[2/5] Fichiers d'Atlas deja deployes dans $AppDir." -ForegroundColor Green
+} else {
+  Write-Host "[2/5] Copie des fichiers d'Atlas vers $AppDir..." -ForegroundColor Cyan
+  $copyItems = @('public', 'server', 'installer', 'legal', 'package.json', 'package-lock.json', 'README.md')
+  foreach ($item in $copyItems) {
+    $src = Join-Path $SourceRoot $item
+    $dst = Join-Path $AppDir $item
+    if (Test-Path $src) {
+      if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+      Copy-Item -Path $src -Destination $dst -Recurse -Force
+    }
   }
 }
 
@@ -119,7 +131,7 @@ Write-Host '[3/5] Bibliotheques installees avec succes.' -ForegroundColor Green
 Write-Host ''
 Write-Host '[4/5] Composants hors-ligne optionnels :' -ForegroundColor Cyan
 Write-Host '  Vous pouvez les installer maintenant ou les ignorer et les installer plus tard en 1 clic dans Atlas (Parametres -> Composants optionnels).'
-$installOptional = Read-Host 'Installer Ollama (qwen2.5-coder:3b) maintenant ? [o/N]'
+$installOptional = if ($SkipOptional) { 'n' } else { Read-Host 'Installer Ollama (qwen2.5-coder:3b) maintenant ? [o/N]' }
 if ($installOptional -match '^(o|oui|y|yes)$') {
   try {
     Write-Host '  Installation d''Ollama en cours...' -ForegroundColor Cyan
@@ -153,8 +165,11 @@ if ($installOptional -match '^(o|oui|y|yes)$') {
 Write-Host '[5/5] Creation des raccourcis et finalisation...' -ForegroundColor Cyan
 $wsh = New-Object -ComObject WScript.Shell
 $desktopDir = [Environment]::GetFolderPath('Desktop')
-$startMenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'Atlas'
-New-Item -ItemType Directory -Force -Path $startMenuDir | Out-Null
+if ([string]::IsNullOrWhiteSpace($desktopDir)) { $desktopDir = Join-Path $env:USERPROFILE 'Desktop' }
+$programsDir = [Environment]::GetFolderPath('Programs')
+if ([string]::IsNullOrWhiteSpace($programsDir)) { $programsDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }
+$startMenuDir = Join-Path $programsDir 'Atlas'
+New-Item -ItemType Directory -Force -Path $desktopDir, $startMenuDir | Out-Null
 
 $launcherVbs = Join-Path $InstallerDir 'Atlas.vbs'
 $iconPath = Join-Path $InstallerDir 'atlas.ico'
@@ -181,12 +196,22 @@ New-AtlasShortcut (Join-Path $startMenuDir 'Desinstaller Atlas.lnk') 'powershell
 $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AtlasAssistant'
 New-Item -Path $regPath -Force | Out-Null
 Set-ItemProperty -Path $regPath -Name 'DisplayName' -Value 'Atlas — Assistant Stratégique'
-Set-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value '1.0.0-mvp'
+Set-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value '1.0.2-mvp'
 Set-ItemProperty -Path $regPath -Name 'Publisher' -Value 'Exaucé Jackson L.'
 if (Test-Path $iconPath) { Set-ItemProperty -Path $regPath -Name 'DisplayIcon' -Value "$iconPath,0" }
 Set-ItemProperty -Path $regPath -Name 'InstallLocation' -Value $InstallRoot
 Set-ItemProperty -Path $regPath -Name 'UninstallString' -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`""
 
 Write-Host ''
-Write-Host '  Atlas est installe ! Ouverture de la configuration initiale...' -ForegroundColor Green
-Start-Process 'wscript.exe' -ArgumentList "`"$launcherVbs`""
+Write-Host "  Atlas est installe ! Raccourci cree sur votre Bureau : $desktopDir\Atlas.lnk" -ForegroundColor Green
+Write-Host '  Ouverture de la configuration initiale...' -ForegroundColor Green
+Start-Process 'wscript.exe' -ArgumentList "`"$launcherVbs`"" -WorkingDirectory $AppDir
+} catch {
+  Write-Host ''
+  Write-Host "  [ERREUR D'INSTALLATION] $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host '  Verifiez votre connexion Internet (requise pour Node.js / packages npm) puis relancez Atlas-Setup.exe.' -ForegroundColor Yellow
+  if (-not $SkipOptional) {
+    try { Read-Host '  Appuyez sur Entree pour fermer cette fenetre' } catch { }
+  }
+  exit 1
+}

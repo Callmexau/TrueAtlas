@@ -1,8 +1,12 @@
 $ErrorActionPreference = 'SilentlyContinue'
 
 $InstallRoot = Join-Path $env:LOCALAPPDATA 'Atlas'
-$DesktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Atlas.lnk'
-$StartMenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'Atlas'
+$desktopDir = [Environment]::GetFolderPath('Desktop')
+if ([string]::IsNullOrWhiteSpace($desktopDir)) { $desktopDir = Join-Path $env:USERPROFILE 'Desktop' }
+$programsDir = [Environment]::GetFolderPath('Programs')
+if ([string]::IsNullOrWhiteSpace($programsDir)) { $programsDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }
+$DesktopLink = Join-Path $desktopDir 'Atlas.lnk'
+$StartMenuDir = Join-Path $programsDir 'Atlas'
 
 Write-Host 'Arret d''Atlas...' -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'Stop-Atlas.ps1')
