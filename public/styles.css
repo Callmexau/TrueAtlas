@@ -3851,6 +3851,195 @@ body.immersive-mode-active #minesweeperStage .strategy-toolbar {
   flex: 0 0 auto;
 }
 
+.cognitive-map-generate-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 120ms ease, box-shadow 180ms ease, opacity 180ms ease;
+}
+
+.cognitive-map-generate-btn:active {
+  transform: scale(0.95);
+}
+
+.cognitive-map-generate-btn.is-clicked::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.45) 0%, transparent 70%);
+  animation: cognitiveBtnClickFlash 420ms ease-out forwards;
+  pointer-events: none;
+}
+
+.cognitive-map-generate-btn.is-loading {
+  opacity: 0.94;
+  cursor: wait;
+  box-shadow: 0 0 18px rgba(212, 180, 131, 0.28);
+}
+
+.cognitive-map-generate-btn.is-loading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.28) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: cognitiveBtnShimmer 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.cognitive-map-generate-btn .btn-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(7, 8, 9, 0.28);
+  border-top-color: #070809;
+  animation: cognitiveSpin 720ms linear infinite;
+  flex-shrink: 0;
+}
+
+.cognitive-map-loading {
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 45%, rgba(212, 180, 131, 0.08), rgba(7, 9, 12, 0.94) 68%);
+  animation: cognitiveFadeIn 220ms ease-out;
+}
+
+.cognitive-loader-visual {
+  width: min(280px, 82vw);
+}
+
+.cognitive-loader-svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.cognitive-loader-svg .loader-links path {
+  fill: none;
+  stroke: rgba(212, 180, 131, 0.5);
+  stroke-width: 1.8;
+  stroke-dasharray: 6 6;
+  animation: cognitiveDashFlow 1.2s linear infinite;
+}
+
+.cognitive-loader-svg .loader-pulse-ring {
+  fill: none;
+  stroke: rgba(212, 180, 131, 0.45);
+  stroke-width: 1.5;
+  transform-origin: 130px 75px;
+  animation: cognitivePulseRing 1.7s ease-out infinite;
+}
+
+.cognitive-loader-svg .loader-node-root {
+  fill: var(--gold);
+  filter: drop-shadow(0 0 8px rgba(212, 180, 131, 0.65));
+}
+
+.cognitive-loader-svg .loader-node {
+  fill: #1b1f26;
+  stroke: var(--gold);
+  stroke-width: 2;
+  animation: cognitiveNodeBlink 1.6s ease-in-out infinite;
+}
+
+.cognitive-loader-svg .loader-node.n2 { animation-delay: 0.25s; }
+.cognitive-loader-svg .loader-node.n3 { animation-delay: 0.5s; }
+.cognitive-loader-svg .loader-node.n4 { animation-delay: 0.75s; }
+
+.cognitive-loader-svg .loader-leaf {
+  fill: rgba(231, 228, 220, 0.75);
+  animation: cognitiveNodeBlink 1.6s ease-in-out infinite;
+}
+
+.cognitive-loader-svg .loader-leaf.l2 { animation-delay: 0.35s; }
+.cognitive-loader-svg .loader-leaf.l3 { animation-delay: 0.65s; }
+.cognitive-loader-svg .loader-leaf.l4 { animation-delay: 0.95s; }
+
+.cognitive-loader-phase {
+  margin: 0;
+  color: var(--ivory);
+  font: 0.78rem var(--mono);
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.cognitive-loader-bar {
+  width: min(260px, 74vw);
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.cognitive-loader-bar span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(212, 180, 131, 0.2), var(--gold), rgba(246, 227, 186, 0.9));
+  animation: cognitiveProgressSweep 1.3s ease-in-out infinite;
+}
+
+.cognitive-loader-elapsed {
+  color: var(--dim);
+  font: 0.64rem var(--mono);
+}
+
+.cognitive-map-output.is-revealing {
+  animation: cognitiveFadeIn 280ms ease-out;
+}
+
+@keyframes cognitiveSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes cognitiveBtnClickFlash {
+  from { opacity: 0.9; transform: scale(0.92); }
+  to { opacity: 0; transform: scale(1.12); }
+}
+
+@keyframes cognitiveBtnShimmer {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(130%); }
+}
+
+@keyframes cognitiveDashFlow {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes cognitivePulseRing {
+  0% { transform: scale(0.72); opacity: 0.85; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+@keyframes cognitiveNodeBlink {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+@keyframes cognitiveProgressSweep {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(140%); }
+  100% { transform: translateX(260%); }
+}
+
+@keyframes cognitiveFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .cognitive-map-output {
   min-height: 0;
   display: flex;

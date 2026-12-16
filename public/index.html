@@ -633,10 +633,42 @@
             <span id="cognitiveMapStatus" role="status" aria-live="polite">Choisis un mode, décris ton sujet et lance l’analyse.</span>
             <div class="cognitive-map-submit-actions">
               <button type="button" class="btn-ghost compact hidden" id="btnMapCancelEdit">Voir la carte</button>
-              <button class="btn-primary" id="btnGenerateCognitiveMap" type="submit">Analyser et cartographier</button>
+              <button class="btn-primary cognitive-map-generate-btn" id="btnGenerateCognitiveMap" type="submit">
+                <span class="btn-spinner hidden" aria-hidden="true"></span>
+                <span class="btn-label">Analyser et cartographier</span>
+              </button>
             </div>
           </div>
         </form>
+        <section class="cognitive-map-loading hidden" id="cognitiveMapLoading" aria-live="polite" aria-busy="true">
+          <div class="cognitive-loader-visual" aria-hidden="true">
+            <svg class="cognitive-loader-svg" viewBox="0 0 260 150">
+              <g class="loader-links">
+                <path d="M130 75 L56 38" />
+                <path d="M130 75 L52 112" />
+                <path d="M130 75 L204 38" />
+                <path d="M130 75 L208 112" />
+                <path d="M56 38 L20 22" />
+                <path d="M204 38 L240 22" />
+                <path d="M208 112 L242 128" />
+                <path d="M52 112 L18 128" />
+              </g>
+              <circle class="loader-pulse-ring" cx="130" cy="75" r="24" />
+              <circle class="loader-node-root" cx="130" cy="75" r="10" />
+              <circle class="loader-node n1" cx="56" cy="38" r="6" />
+              <circle class="loader-node n2" cx="52" cy="112" r="6" />
+              <circle class="loader-node n3" cx="204" cy="38" r="6" />
+              <circle class="loader-node n4" cx="208" cy="112" r="6" />
+              <circle class="loader-leaf l1" cx="20" cy="22" r="3.5" />
+              <circle class="loader-leaf l2" cx="240" cy="22" r="3.5" />
+              <circle class="loader-leaf l3" cx="242" cy="128" r="3.5" />
+              <circle class="loader-leaf l4" cx="18" cy="128" r="3.5" />
+            </svg>
+          </div>
+          <p class="cognitive-loader-phase" id="cognitiveMapLoadingPhase">Analyse structurelle du sujet…</p>
+          <div class="cognitive-loader-bar" aria-hidden="true"><span></span></div>
+          <span class="cognitive-loader-elapsed" id="cognitiveMapLoadingElapsed">0.0 s</span>
+        </section>
         <section class="cognitive-map-output hidden" id="cognitiveMapOutput" aria-live="polite">
           <header class="cognitive-map-summary">
             <div class="cognitive-map-summary-text">

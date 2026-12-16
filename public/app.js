@@ -178,6 +178,9 @@ const els = {
   cognitiveMapStatus: document.getElementById('cognitiveMapStatus'),
   btnMapCancelEdit: document.getElementById('btnMapCancelEdit'),
   btnGenerateCognitiveMap: document.getElementById('btnGenerateCognitiveMap'),
+  cognitiveMapLoading: document.getElementById('cognitiveMapLoading'),
+  cognitiveMapLoadingPhase: document.getElementById('cognitiveMapLoadingPhase'),
+  cognitiveMapLoadingElapsed: document.getElementById('cognitiveMapLoadingElapsed'),
   cognitiveMapOutput: document.getElementById('cognitiveMapOutput'),
   cognitiveMapResultTitle: document.getElementById('cognitiveMapResultTitle'),
   cognitiveMapSummary: document.getElementById('cognitiveMapSummary'),
@@ -3523,7 +3526,9 @@ function renderCognitiveMap(map) {
     els.cognitiveMapQuestions.appendChild(item);
   }
   els.cognitiveMapQuestionsSection.classList.toggle('hidden', map.questions.length === 0);
-  els.cognitiveMapOutput.classList.remove('hidden');
+  els.cognitiveMapOutput.classList.remove('hidden', 'is-revealing');
+  void els.cognitiveMapOutput.offsetWidth;
+  els.cognitiveMapOutput.classList.add('is-revealing');
   updateCognitiveMapQuickNode(root, map.summary);
   nodesGroup.querySelector('.cognitive-map-node')?.classList.add('selected');
   cognitiveMapDimensions = { width, height };
@@ -3598,14 +3603,58 @@ function fitCognitiveMap() {
   updateCognitiveMapZoom();
 }
 
+let cognitiveMapLoadingTimer = 0;
+
+function setCognitiveMapLoadingState(loading) {
+  clearInterval(cognitiveMapLoadingTimer);
+  cognitiveMapLoadingTimer = 0;
+  const btn = els.btnGenerateCognitiveMap;
+  if (btn) {
+    btn.disabled = loading;
+    btn.classList.toggle('is-loading', loading);
+    const spinner = btn.querySelector('.btn-spinner');
+    const label = btn.querySelector('.btn-label');
+    if (spinner) spinner.classList.toggle('hidden', !loading);
+    if (label) label.textContent = loading ? 'Analyse en cours…' : 'Analyser et cartographier';
+  }
+  els.cognitiveMapLoading?.classList.toggle('hidden', !loading);
+  if (loading) {
+    const phases = [
+      'Analyse structurelle du sujet…',
+      'Identification des thèmes et connexions…',
+      'Organisation du graphe bilatéral…',
+      'Finalisation des pistes d’exploration…',
+    ];
+    const startedAt = Date.now();
+    if (els.cognitiveMapLoadingPhase) els.cognitiveMapLoadingPhase.textContent = phases[0];
+    if (els.cognitiveMapLoadingElapsed) els.cognitiveMapLoadingElapsed.textContent = '0.0 s';
+    cognitiveMapLoadingTimer = window.setInterval(() => {
+      const elapsedSec = (Date.now() - startedAt) / 1000;
+      if (els.cognitiveMapLoadingElapsed) {
+        els.cognitiveMapLoadingElapsed.textContent = `${elapsedSec.toFixed(1)} s`;
+      }
+      if (els.cognitiveMapLoadingPhase) {
+        const phaseIndex = elapsedSec < 2.2 ? 0 : elapsedSec < 5.2 ? 1 : elapsedSec < 8.5 ? 2 : 3;
+        els.cognitiveMapLoadingPhase.textContent = phases[phaseIndex];
+      }
+    }, 100);
+  }
+}
+
 async function submitCognitiveMap(event) {
   event.preventDefault();
   const idea = els.cognitiveMapIdea.value.trim();
   if (!idea) {
     els.cognitiveMapStatus.textContent = 'Décris d’abord le sujet à cartographier.';
+    els.cognitiveMapIdea?.focus();
     return;
   }
-  els.btnGenerateCognitiveMap.disabled = true;
+  if (els.btnGenerateCognitiveMap) {
+    els.btnGenerateCognitiveMap.classList.remove('is-clicked');
+    void els.btnGenerateCognitiveMap.offsetWidth;
+    els.btnGenerateCognitiveMap.classList.add('is-clicked');
+  }
+  setCognitiveMapLoadingState(true);
   els.cognitiveMapStatus.textContent = 'Atlas analyse le sujet et construit la carte…';
   els.cognitiveMapOutput.classList.add('hidden');
   try {
@@ -3619,14 +3668,14 @@ async function submitCognitiveMap(event) {
         includeAtlasContext: cognitiveMapMode === 'knowledge' && els.cognitiveMapIncludeAtlasContext.checked,
       }),
     });
+    setCognitiveMapLoadingState(false);
     renderCognitiveMap(map);
     els.cognitiveMapStatus.textContent = map.localOnly
       ? `Carte créée localement avec ${map.model}.`
       : `Carte créée avec ${map.provider} (${map.model}).`;
   } catch (error) {
+    setCognitiveMapLoadingState(false);
     els.cognitiveMapStatus.textContent = `Analyse indisponible : ${error.message}`;
-  } finally {
-    els.btnGenerateCognitiveMap.disabled = false;
   }
 }
 
