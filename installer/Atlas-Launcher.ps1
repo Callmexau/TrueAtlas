@@ -89,12 +89,8 @@ foreach ($c in ($edgeCandidates + $chromeCandidates)) {
 }
 
 if ($appBrowser) {
-  Start-Process -FilePath $appBrowser -ArgumentList @(
-    "--app=$url",
-    "--user-data-dir=$ProfileDir",
-    "--no-first-run",
-    "--window-size=1280,820"
-  )
+  $browserArgs = "`"--app=$url`" `"--user-data-dir=$ProfileDir`" --no-first-run --window-size=1280,820"
+  Start-Process -FilePath $appBrowser -ArgumentList $browserArgs
 } else {
   Start-Process $url
 }

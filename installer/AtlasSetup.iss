@@ -2,7 +2,7 @@
 [Setup]
 AppId={{8E3C6F2A-7B4F-4E91-9A24-6C1E2B50F39A}
 AppName=Atlas — Assistant Stratégique
-AppVersion=1.0.2-mvp
+AppVersion=1.0.3-mvp
 AppPublisher=Exaucé Jackson L.
 DefaultDirName={localappdata}\Atlas\app
 DisableDirPage=yes
