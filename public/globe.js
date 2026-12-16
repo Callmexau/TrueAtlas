@@ -2,7 +2,7 @@
  * A.T.L.A.S. 3D Holoform, Realistic Particle Human-Face Avatar, Walker & Planetary Renderer
  * Modes:
  *  - 'abstract': continuously morphing 3D undulating particle-grid holoform (default)
- *  - 'face': pure 3D holographic human visage sculpted from chiaroscuro surface normals, eyelids, gaze & lip motion
+ *  - 'face': volumetric human head as a luminous 3D particle cloud (anatomical relief, gaze, blink, lip sync)
  *  - 'walker': articulated 3D particle figure that walks, thinks, gestures & greets
  *  - 'planet': 3D tactical Earth globe
  */
@@ -145,18 +145,15 @@
 
   // ---------------- Realistic Pure-Holoform 3D Human Face Sculpting ----------------
   // Allocation out of 6,144 particles:
-  //  - 0 .. 4,949 (4,950 = 90 rows x 55 cols): Structured chiaroscuro head, jaw, neck & shoulders contour
-  //  - 4,950 .. 5,349 (400): Sculpted recessed eyes (eyelids, iris, specular catchlight)
-  //  - 5,350 .. 5,749 (400): Natural facial hair / beard & hairline texture
-  //  - 5,750 .. 6,143 (394): Subtle ethereal halo particles floating around the head
-  const FACE_ROWS = 90;
-  const FACE_COLS = 55;
-  const FACE_GRID_COUNT = FACE_ROWS * FACE_COLS; // 4,950
+  //  - 0 .. 6,099: Full-surface scanned face point cloud
+  const FACE_ROWS = 100;
+  const FACE_COLS = 61;
+  const FACE_GRID_COUNT = FACE_ROWS * FACE_COLS;
   const EYES_START = FACE_GRID_COUNT;
-  const EYES_COUNT = 400; // 200 left + 200 right
-  const BEARD_START = EYES_START + EYES_COUNT; // 5,350
-  const BEARD_COUNT = 400;
-  const HALO_START = BEARD_START + BEARD_COUNT; // 5,750
+  const EYES_COUNT = 0;
+  const BROW_START = EYES_START + EYES_COUNT; // 5,350
+  const BROW_COUNT = 0;
+  const SURFACE_DETAIL_START = FACE_GRID_COUNT;
 
   // Analytical 3D human head surface heightfield (proportioned after strong male bust silhouette)
   // Coordinates: u in [-1, 1] (azimuth around face front), v in [-1, 1] (-1 crown -> +1 collar)
@@ -179,14 +176,14 @@
       radZ *= domeCurve * 0.98;
     } else if (v <= 0.36) {
       // Strong upper face tapering cleanly to defined jaw angle
-      const jawT = Math.max(0, (v - 0.05) / 0.31);
-      radX *= 1.0 - 0.24 * Math.pow(jawT, 1.35);
-      radZ *= 1.0 - 0.14 * Math.pow(jawT, 1.4);
+      const jawT = clamp((v + 0.28) / 0.64, 0, 1);
+      radX *= 1.0 - 0.26 * Math.pow(jawT, 1.25);
+      radZ *= 1.0 - 0.16 * Math.pow(jawT, 1.35);
     } else if (v <= 0.56) {
       // Chin & jawline under-curve into neck
       const neckT = (v - 0.36) / 0.20;
-      radX = lerp(0.54 * 0.76, 0.27, Math.pow(neckT, 0.85));
-      radZ = lerp(0.52 * 0.86, 0.25, Math.pow(neckT, 0.85));
+      radX = lerp(0.54 * 0.74, 0.27, Math.pow(neckT, 0.85));
+      radZ = lerp(0.52 * 0.84, 0.25, Math.pow(neckT, 0.85));
     } else if (v <= 0.72) {
       // Cylindrical neck
       const tN = (v - 0.56) / 0.16;
@@ -202,6 +199,10 @@
 
     let x = sinA * radX;
     let z = cosA * radZ;
+    const ear = Math.exp(-Math.pow((Math.abs(azim) - 1.14) / 0.15, 2)
+      - Math.pow((v + 0.015) / 0.17, 2));
+    x += Math.sign(sinA) * ear * 0.085;
+    z += ear * 0.012 * Math.max(0, cosA);
 
     // Anatomical front facial topography (only modulated on front hemisphere cosA > 0)
     const frontMask = Math.max(0, cosA);
@@ -217,9 +218,14 @@
       }
 
       // 2. Supraorbital Brow Ridge (arched masculine brow)
-      const browY = -0.26 + Math.abs(azim) * 0.04;
+      const browY = -0.39 + Math.abs(azim) * 0.04;
       const browArch = Math.exp(-Math.pow((v - browY) / 0.055, 2)) * Math.exp(-Math.pow(azim / 0.62, 2));
       z += browArch * 0.068 * frontMask;
+
+      const earConcha = Math.exp(-Math.pow((Math.abs(azim) - 1.11) / 0.055, 2)
+        - Math.pow((v + 0.015) / 0.085, 2));
+      z -= earConcha * 0.032 * frontMask;
+      aoShadow += earConcha * 0.22;
 
       // Glabella slight furrow between brows
       const glab = Math.exp(-Math.pow(azim / 0.09, 2) - Math.pow((v + 0.25) / 0.06, 2));
@@ -227,53 +233,58 @@
       aoShadow += glab * 0.14;
 
       // 3. Deep Orbital Eye Sockets (critical for realistic shadows!)
-      const dEyeL = Math.hypot((azim + 0.27) / 0.155, (v + 0.165) / 0.095);
-      const dEyeR = Math.hypot((azim - 0.27) / 0.155, (v + 0.165) / 0.095);
+      const dEyeL = Math.hypot((azim + 0.27) / 0.155, (v + 0.31) / 0.095);
+      const dEyeR = Math.hypot((azim - 0.27) / 0.155, (v + 0.31) / 0.095);
       const socket = Math.exp(-dEyeL * dEyeL * 1.45) + Math.exp(-dEyeR * dEyeR * 1.45);
-      z -= socket * 0.088 * frontMask;
-      aoShadow += socket * 0.34;
+      z -= socket * 0.102 * frontMask;
+      aoShadow += socket * 0.4;
 
       // 4. Sculpted Nose Bridge, Rounded Tip & Alae (Nostrils)
-      const noseProfile = v > -0.23 && v < 0.09 ? clamp((v + 0.23) / 0.32, 0, 1) : 0;
-      const noseBridge = Math.exp(-Math.pow(azim / 0.075, 2)) * noseProfile;
-      const noseTip = Math.exp(-Math.pow(azim / 0.092, 2) - Math.pow((v - 0.06) / 0.055, 2));
-      const nostrilL = Math.exp(-Math.pow((azim + 0.092) / 0.052, 2) - Math.pow((v - 0.065) / 0.042, 2));
-      const nostrilR = Math.exp(-Math.pow((azim - 0.092) / 0.052, 2) - Math.pow((v - 0.065) / 0.042, 2));
-      z += (noseBridge * 0.115 + noseTip * 0.105 + (nostrilL + nostrilR) * 0.048) * frontMask;
+      const noseProfile = v > -0.35 && v < -0.035 ? clamp((v + 0.35) / 0.315, 0, 1) : 0;
+      const noseBridge = Math.exp(-Math.pow(azim / 0.085, 2)) * noseProfile;
+      const noseTip = Math.exp(-Math.pow(azim / 0.105, 2) - Math.pow((v + 0.08) / 0.06, 2));
+      const noseWingL = Math.exp(-Math.pow((azim + 0.095) / 0.062, 2) - Math.pow((v + 0.065) / 0.052, 2));
+      const noseWingR = Math.exp(-Math.pow((azim - 0.095) / 0.062, 2) - Math.pow((v + 0.065) / 0.052, 2));
+      const nostrilL = Math.exp(-Math.pow((azim + 0.072) / 0.03, 2) - Math.pow((v + 0.034) / 0.021, 2));
+      const nostrilR = Math.exp(-Math.pow((azim - 0.072) / 0.03, 2) - Math.pow((v + 0.034) / 0.021, 2));
+      z += (noseBridge * 0.21 + noseTip * 0.2 + (noseWingL + noseWingR) * 0.055) * frontMask;
+      z -= (nostrilL + nostrilR) * 0.032 * frontMask;
+      aoShadow += (noseWingL + noseWingR) * 0.08 + (nostrilL + nostrilR) * 0.52;
 
       // Under-nose shadow & philtrum
-      const underNose = Math.exp(-Math.pow(azim / 0.095, 2) - Math.pow((v - 0.115) / 0.025, 2));
-      z -= underNose * 0.03;
+      const underNose = Math.exp(-Math.pow(azim / 0.095, 2) - Math.pow((v + 0.005) / 0.027, 2));
+      z -= underNose * 0.026;
       aoShadow += underNose * 0.38;
 
-      const philtrum = Math.exp(-Math.pow(azim / 0.032, 2)) * Math.exp(-Math.pow((v - 0.145) / 0.035, 2));
+      const philtrum = Math.exp(-Math.pow(azim / 0.032, 2)) * Math.exp(-Math.pow((v - 0.035) / 0.035, 2));
       z -= philtrum * 0.016;
 
       // 5. Zygomatic Cheekbones & Sub-cheek Sculpting
-      const cheekL = Math.exp(-Math.pow((azim + 0.36) / 0.16, 2) - Math.pow((v + 0.01) / 0.12, 2));
-      const cheekR = Math.exp(-Math.pow((azim - 0.36) / 0.16, 2) - Math.pow((v + 0.01) / 0.12, 2));
-      z += (cheekL + cheekR) * 0.068 * frontMask;
+      const cheekL = Math.exp(-Math.pow((azim + 0.36) / 0.16, 2) - Math.pow((v + 0.12) / 0.12, 2));
+      const cheekR = Math.exp(-Math.pow((azim - 0.36) / 0.16, 2) - Math.pow((v + 0.12) / 0.12, 2));
+      z += (cheekL + cheekR) * 0.08 * frontMask;
 
       // Subtle hollow below cheekbones
-      const hollowL = Math.exp(-Math.pow((azim + 0.34) / 0.13, 2) - Math.pow((v - 0.16) / 0.09, 2));
-      const hollowR = Math.exp(-Math.pow((azim - 0.34) / 0.13, 2) - Math.pow((v - 0.16) / 0.09, 2));
-      z -= (hollowL + hollowR) * 0.028;
+      const hollowL = Math.exp(-Math.pow((azim + 0.34) / 0.13, 2) - Math.pow((v - 0.05) / 0.09, 2));
+      const hollowR = Math.exp(-Math.pow((azim - 0.34) / 0.13, 2) - Math.pow((v - 0.05) / 0.09, 2));
+      z -= (hollowL + hollowR) * 0.034;
       aoShadow += (hollowL + hollowR) * 0.18;
 
       // 6. Full Sculpted Lips (Upper Cupid's Bow + Lower Lip + Lip Line AO)
-      const mouthWidthMask = Math.exp(-Math.pow(azim / 0.19, 2));
-      const upperLip = Math.exp(-Math.pow((v - (0.188 + Math.abs(azim) * 0.03)) / 0.024, 2)) * mouthWidthMask;
-      const lowerLip = Math.exp(-Math.pow((v - 0.238) / 0.028, 2)) * mouthWidthMask * 0.92;
-      const lipPartLine = Math.exp(-Math.pow((v - 0.213) / 0.011, 2)) * mouthWidthMask;
-      z += (upperLip * 0.056 + lowerLip * 0.062 - lipPartLine * 0.032) * frontMask;
-      aoShadow += lipPartLine * 0.42;
+      const mouthWidthMask = Math.exp(-Math.pow(azim / 0.22, 4));
+      const cupidBow = Math.exp(-Math.pow(azim / 0.052, 2)) * 0.008;
+      const upperLip = Math.exp(-Math.pow((v - (0.04 + Math.abs(azim) * 0.032 + cupidBow)) / 0.03, 2)) * mouthWidthMask;
+      const lowerLip = Math.exp(-Math.pow((v - 0.1) / 0.036, 2)) * mouthWidthMask * 0.94;
+      const lipPartLine = Math.exp(-Math.pow((v - 0.072) / 0.016, 2)) * mouthWidthMask;
+      z += (upperLip * 0.075 + lowerLip * 0.085 - lipPartLine * 0.045) * frontMask;
+      aoShadow += lipPartLine * 0.34;
 
       // Mentolabial fold under lower lip & sculpted chin
-      const mentoFold = Math.exp(-Math.pow(azim / 0.12, 2) - Math.pow((v - 0.285) / 0.032, 2));
+      const mentoFold = Math.exp(-Math.pow(azim / 0.12, 2) - Math.pow((v - 0.155) / 0.032, 2));
       z -= mentoFold * 0.026;
       aoShadow += mentoFold * 0.25;
 
-      const chinProminence = Math.exp(-Math.pow(azim / 0.17, 2) - Math.pow((v - 0.355) / 0.075, 2));
+      const chinProminence = Math.exp(-Math.pow(azim / 0.17, 2) - Math.pow((v - 0.24) / 0.075, 2));
       z += chinProminence * 0.065 * frontMask;
     }
 
@@ -287,55 +298,233 @@
     return { x, y, z, aoShadow, cosA };
   }
 
-  // Precompute local face base positions & real surface normals for 3-point chiaroscuro lighting
-  const faceLocX = new Float32Array(FACE_GRID_COUNT);
-  const faceLocY = new Float32Array(FACE_GRID_COUNT);
-  const faceLocZ = new Float32Array(FACE_GRID_COUNT);
-  const faceLight = new Float32Array(FACE_GRID_COUNT);
-  const faceU = new Float32Array(FACE_GRID_COUNT);
-  const faceV = new Float32Array(FACE_GRID_COUNT);
+  const HEAD_PROFILE_V = [-1, -0.9, -0.82, -0.6, -0.36, -0.08, 0.12, 0.28, 0.44, 0.66, 1];
+  const HEAD_PROFILE_RX = [0.025, 0.2, 0.36, 0.5, 0.545, 0.53, 0.45, 0.31, 0.22, 0.19, 0.13];
+  const HEAD_PROFILE_RZ = [0.03, 0.22, 0.4, 0.5, 0.5, 0.48, 0.45, 0.37, 0.26, 0.21, 0.14];
+
+  function sampleHeadKey(v, keys) {
+    const vs = HEAD_PROFILE_V;
+    if (v <= vs[0]) return keys[0];
+    const last = vs.length - 1;
+    if (v >= vs[last]) return keys[last];
+    let hi = 1;
+    while (hi < last && v > vs[hi]) hi += 1;
+    const span = vs[hi] - vs[hi - 1];
+    const t = span > 0 ? (v - vs[hi - 1]) / span : 0;
+    const s = t * t * (3 - 2 * t);
+    return keys[hi - 1] + (keys[hi] - keys[hi - 1]) * s;
+  }
+
+  function faceGauss(dx, dy, sx, sy) {
+    const ex = dx / sx;
+    const ey = dy / sy;
+    return Math.exp(-(ex * ex + ey * ey));
+  }
+
+  function sculptEye(az, v, centerAz, gazeX, gazeY, blinkAmount) {
+    const dx = az - centerAz;
+    const dy = v + 0.275;
+    const bowl = faceGauss(dx, dy, 0.15, 0.075);
+    const lidOpen = Math.max(0.07, 1 - blinkAmount * 0.94);
+    const eyeShape = Math.exp(-Math.pow(dx / 0.12, 4) - Math.pow(dy / (0.046 * lidOpen + 0.004), 2));
+    const fissure = Math.exp(-Math.pow(dx / 0.12, 4) - Math.pow(dy / (0.011 * lidOpen + 0.003), 2));
+    const upperLid = faceGauss(dx, dy + 0.027, 0.12, 0.018);
+    const lowerLid = faceGauss(dx, dy - 0.026, 0.115, 0.016);
+    const lash = Math.exp(-Math.pow(dx / 0.11, 4) - Math.pow((dy + 0.004) / 0.009, 2));
+    const pdx = dx - gazeX * 0.032;
+    const pdy = dy - gazeY * 0.018;
+    const iris = faceGauss(pdx, pdy, 0.041, 0.032) * lidOpen;
+    const pupil = faceGauss(pdx, pdy, 0.016, 0.018) * lidOpen;
+    const catchlight = faceGauss(pdx + 0.012, pdy + 0.01, 0.007, 0.007) * lidOpen;
+    return {
+      z: -bowl * 0.024 + eyeShape * 0.05 + upperLid * (0.024 + blinkAmount * 0.016)
+        + lowerLid * 0.016 - iris * 0.012 - pupil * 0.022,
+      ao: bowl * 0.14 + fissure * 0.1 * lidOpen + lash * 0.2 + iris * 0.24 + pupil * 0.62 - catchlight * 1.4,
+    };
+  }
+
+  // Volumetric human head. +Y is downward (screen space), +Z is toward the camera.
+  function evalScannedFacePoint(u, v, mouthOpen, browExpr, blinkAmount, gazeX, gazeY) {
+    mouthOpen = mouthOpen || 0;
+    browExpr = browExpr || 0;
+    blinkAmount = blinkAmount || 0;
+    gazeX = gazeX || 0;
+    gazeY = gazeY || 0;
+
+    const az = u * 1.2;
+    const sinA = Math.sin(az);
+    const cosA = Math.cos(az);
+    const rx = sampleHeadKey(v, HEAD_PROFILE_RX);
+    const rz = sampleHeadKey(v, HEAD_PROFILE_RZ);
+    let y = v * 0.9;
+    if (v > 0.46) y = 0.414 + (v - 0.46) * 0.62;
+
+    const front = Math.max(0, cosA);
+    let x = sinA * rx;
+    let z = (cosA >= 0 ? Math.pow(cosA, 0.52) : -Math.pow(-cosA, 1.12)) * rz;
+    let aoShadow = 0;
+
+    const ear = faceGauss(Math.abs(az) - 1.22, v + 0.02, 0.15, 0.18);
+    x += Math.sign(sinA || 1) * ear * 0.085;
+    z += ear * 0.018 * Math.max(front, 0.15);
+    const concha = faceGauss(Math.abs(az) - 1.2, v + 0.02, 0.055, 0.08);
+    z -= concha * 0.04;
+    aoShadow += concha * 0.4;
+
+    if (front > 0.02 && v > -0.72 && v < 0.5) {
+      const temporal = faceGauss(Math.abs(az) - 0.62, v + 0.32, 0.16, 0.14);
+      z -= temporal * 0.04 * front;
+      aoShadow += temporal * 0.18;
+
+      const browY = -0.35 + Math.abs(az) * 0.04;
+      const brow = Math.exp(-Math.pow((v - browY) / 0.042, 2) - Math.pow(az / 0.55, 2));
+      z += brow * 0.042 * front;
+      aoShadow += brow * 0.1;
+      const glabella = faceGauss(az, v + 0.355, 0.07, 0.045);
+      z -= glabella * 0.018;
+      aoShadow += glabella * 0.22;
+
+      const eyeL = sculptEye(az, v, -0.3, gazeX, gazeY, blinkAmount);
+      const eyeR = sculptEye(az, v, 0.3, gazeX, gazeY, blinkAmount);
+      z += (eyeL.z + eyeR.z) * front;
+      aoShadow += (eyeL.ao + eyeR.ao) * front;
+
+      if (v > -0.36 && v < 0.07) {
+        const nt = (v + 0.36) / 0.43;
+        const rise = nt < 0.8
+          ? 0.025 + 0.12 * Math.sin((nt / 0.8) * Math.PI * 0.5)
+          : 0.145 * (1 - Math.pow((nt - 0.8) / 0.2, 2));
+        const ridgeWidth = 0.045 + nt * 0.055;
+        const ridge = Math.exp(-Math.pow(az / ridgeWidth, 2));
+        z += rise * ridge * front;
+        const side = Math.exp(-Math.pow((Math.abs(az) - ridgeWidth * 1.25) / (ridgeWidth * 0.42), 2));
+        aoShadow += side * (1 - ridge) * 0.5 * clamp(nt * 1.4, 0, 1);
+      }
+
+      const alaL = faceGauss(az + 0.092, v - 0.008, 0.042, 0.03);
+      const alaR = faceGauss(az - 0.092, v - 0.008, 0.042, 0.03);
+      z += (alaL + alaR) * 0.04 * front;
+      const nostrilL = faceGauss(az + 0.055, v - 0.02, 0.02, 0.014);
+      const nostrilR = faceGauss(az - 0.055, v - 0.02, 0.02, 0.014);
+      z -= (nostrilL + nostrilR) * 0.036 * front;
+      aoShadow += (nostrilL + nostrilR) * 0.9;
+
+      const philtrum = Math.exp(-Math.pow(az / 0.026, 2) - Math.pow((v - 0.055) / 0.032, 2));
+      z -= philtrum * 0.022 * front;
+      aoShadow += philtrum * 0.32;
+
+      const cheek = faceGauss(Math.abs(az) - 0.4, v + 0.06, 0.18, 0.12);
+      z += cheek * 0.045 * front;
+      const hollow = faceGauss(Math.abs(az) - 0.3, v - 0.06, 0.12, 0.075);
+      z -= hollow * 0.016 * front;
+      aoShadow += hollow * 0.12;
+
+      const fold = Math.exp(-Math.pow((Math.abs(az) - (0.1 + Math.max(0, v - 0.01) * 0.85)) / 0.028, 2)
+        - Math.pow((v - 0.08) / 0.07, 2));
+      z -= fold * 0.016 * front;
+      aoShadow += fold * 0.34;
+
+      const mouthWidth = Math.exp(-Math.pow(az / 0.24, 4));
+      const cupid = faceGauss(az - 0.042, 0, 0.038, 1) + faceGauss(az + 0.042, 0, 0.038, 1);
+      const upperEdge = 0.1 + Math.abs(az) * 0.038 - cupid * 0.012;
+      const lowerEdge = 0.158 + Math.abs(az) * 0.028;
+      const upperLip = Math.exp(-Math.pow((v - upperEdge) / 0.02, 2)) * mouthWidth;
+      const lowerLip = Math.exp(-Math.pow((v - lowerEdge) / 0.026, 2)) * mouthWidth;
+      const partLine = Math.exp(-Math.pow((v - (0.126 + Math.abs(az) * 0.02)) / 0.009, 2)) * mouthWidth;
+      z += (upperLip * 0.05 + lowerLip * 0.064 - partLine * 0.034) * front;
+      aoShadow += partLine * 0.5;
+      aoShadow -= (upperLip * 0.12 + lowerLip * 0.16) * front;
+
+      const mentolabial = faceGauss(az, v - 0.205, 0.11, 0.022);
+      z -= mentolabial * 0.028 * front;
+      aoShadow += mentolabial * 0.42;
+      const chin = faceGauss(az, v - 0.285, 0.13, 0.065);
+      z += chin * 0.055 * front;
+
+      const jawEdge = Math.exp(-Math.pow((v - (0.14 + Math.abs(az) * 0.12)) / 0.028, 2)
+        - Math.pow((Math.abs(az) - 0.42) / 0.22, 2));
+      aoShadow -= jawEdge * 0.12;
+
+      if (mouthOpen > 0.001 && v > 0.1 && v < 0.46) {
+        const jawMask = Math.exp(-Math.pow(az / 0.32, 2))
+          * clamp((v - 0.1) / 0.08, 0, 1)
+          * clamp((0.46 - v) / 0.12, 0, 1);
+        y += mouthOpen * 0.12 * jawMask;
+        const cavity = Math.exp(-Math.pow(az / 0.11, 2) - Math.pow((v - 0.132) / 0.034, 2));
+        z -= mouthOpen * 0.1 * cavity * front;
+        aoShadow += mouthOpen * cavity * 0.95;
+      }
+
+      if (browExpr !== 0 && v > -0.48 && v < -0.32 && Math.abs(az) < 0.55) {
+        const browMask = 1 - Math.abs(az) / 0.55;
+        y += browExpr * browMask;
+        z += browExpr * 0.35 * browMask * Math.exp(-Math.pow((v + 0.4) / 0.04, 2));
+      }
+    }
+
+    if (v > 0.42 && v < 0.78 && front > 0.15) {
+      const neckHollow = faceGauss(az, v - 0.55, 0.12, 0.07);
+      z -= neckHollow * 0.03;
+      aoShadow += neckHollow * 0.28;
+      const clavicle = faceGauss(Math.abs(az) - 0.28, v - 0.7, 0.16, 0.04);
+      z += clavicle * 0.02 * front;
+    }
+
+    return { x, y, z, aoShadow, cosA };
+  }
+
+  const faceU = new Float32Array(PARTICLE_COUNT);
+  const faceV = new Float32Array(PARTICLE_COUNT);
+  const faceLight = new Float32Array(PARTICLE_COUNT);
+
+  function faceSurfaceLight(u, v, variation) {
+    const eps = 0.012;
+    const p0 = evalScannedFacePoint(u, v, 0, 0, 0);
+    const pu = evalScannedFacePoint(u + eps, v, 0, 0, 0);
+    const pv = evalScannedFacePoint(u, v + eps, 0, 0, 0);
+    const ux = pu.x - p0.x, uy = pu.y - p0.y, uz = pu.z - p0.z;
+    const vx = pv.x - p0.x, vy = pv.y - p0.y, vz = pv.z - p0.z;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const normalLength = Math.hypot(nx, ny, nz) || 1;
+    nx /= normalLength;
+    ny /= normalLength;
+    nz /= normalLength;
+    if (nz < 0 && p0.cosA > 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+
+    const keyLight = Math.max(0, nx * -0.38 + ny * -0.48 + nz * 0.78);
+    const fillLight = Math.max(0, nx * 0.48 + ny * -0.12 + nz * 0.5);
+    const rimLight = Math.pow(1 - Math.max(0, nz), 1.7);
+    const fade = v > 0.62 ? Math.max(0.04, 1 - (v - 0.62) / 0.34) : 1;
+    return clamp((0.05 + keyLight * 0.72 + fillLight * 0.16 + rimLight * 0.62) * fade
+      + variation * 0.07, 0.02, 1);
+  }
 
   {
-    const eps = 0.022;
     let idx = 0;
-    for (let r = 0; r < FACE_ROWS; r++) {
-      const v = (r / (FACE_ROWS - 1)) * 2 - 1;
-      for (let c = 0; c < FACE_COLS; c++) {
-        const u = (c / (FACE_COLS - 1)) * 2 - 1;
-        const p0 = evalHumanHeadPoint(u, v);
-        const pu = evalHumanHeadPoint(u + eps, v);
-        const pv = evalHumanHeadPoint(u, v + eps);
-
-        // Tangent vectors & outward surface normal
-        const ux = pu.x - p0.x, uy = pu.y - p0.y, uz = pu.z - p0.z;
-        const vx = pv.x - p0.x, vy = pv.y - p0.y, vz = pv.z - p0.z;
-        let nx = uy * vz - uz * vy;
-        let ny = uz * vx - ux * vz;
-        let nz = ux * vy - uy * vx;
-        const nLen = Math.hypot(nx, ny, nz) || 1;
-        nx /= nLen; ny /= nLen; nz /= nLen;
-        if (nz < 0 && p0.cosA > 0) { nx = -nx; ny = -ny; nz = -nz; }
-
-        // Three-point holographic studio lighting:
-        //  1) Key light from upper-left-front (-0.42, -0.52, 0.74)
-        //  2) Fill light from right-front (0.55, -0.15, 0.55)
-        //  3) Grazing rim light along silhouette edge
-        const keyDot = Math.max(0, nx * -0.42 + ny * -0.52 + nz * 0.74);
-        const fillDot = Math.max(0, nx * 0.55 + ny * -0.15 + nz * 0.55);
-        const rimFactor = Math.pow(1 - Math.max(0, nz), 2.2) * (v < 0.75 ? 1 : 0.35);
-
-        // Soft bottom fade on shoulders so bust floats smoothly out of emptiness
-        const bottomFade = v > 0.78 ? Math.max(0.05, 1 - (v - 0.78) / 0.24) : 1;
-        const lum = clamp((0.14 + keyDot * 0.62 + fillDot * 0.22 + rimFactor * 0.42 - p0.aoShadow * 0.55) * bottomFade, 0.04, 0.96);
-
-        faceLocX[idx] = p0.x;
-        faceLocY[idx] = p0.y;
-        faceLocZ[idx] = p0.z;
-        faceLight[idx] = lum;
+    for (let row = 0; row < FACE_ROWS; row++) {
+      const baseV = (row / (FACE_ROWS - 1)) * 2 - 1;
+      for (let col = 0; col < FACE_COLS; col++) {
+        const baseU = (col / (FACE_COLS - 1)) * 2 - 1;
+        const u = clamp(baseU + (pRandA[idx] - 0.5) * (2 / (FACE_COLS - 1)) * 1.5, -1, 1);
+        const v = clamp(baseV + (pRandB[idx] - 0.5) * (2 / (FACE_ROWS - 1)) * 1.5, -1, 1);
         faceU[idx] = u;
         faceV[idx] = v;
-        idx += 1;
+        faceLight[idx] = faceSurfaceLight(u, v, pRandC[idx] - 0.5);
+        idx++;
       }
+    }
+    for (; idx < PARTICLE_COUNT; idx++) {
+      const u = (pRandA[idx] * 2 - 1) * 0.96;
+      const v = -0.98 + pRandB[idx] * 1.72;
+      faceU[idx] = u;
+      faceV[idx] = v;
+      faceLight[idx] = faceSurfaceLight(u, v, pRandC[idx] - 0.5);
     }
   }
 
@@ -346,6 +535,26 @@
   const projY = new Float32Array(PARTICLE_COUNT);
   const projZ = new Float32Array(PARTICLE_COUNT);
   const projCrest = new Float32Array(PARTICLE_COUNT);
+  const FACE_DENSE_COUNT = 2 * (FACE_ROWS - 1) * (FACE_COLS - 1);
+  const denseFaceX = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceY = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceZ = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceCrest = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceU = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceV = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceRandA = new Float32Array(FACE_DENSE_COUNT);
+  const denseFaceRandB = new Float32Array(FACE_DENSE_COUNT);
+
+  {
+    let seedA = 9371;
+    let seedB = 5399;
+    for (let i = 0; i < FACE_DENSE_COUNT; i++) {
+      seedA = (seedA * 1664525 + 1013904223) >>> 0;
+      seedB = (seedB * 1664525 + 1013904223) >>> 0;
+      denseFaceRandA[i] = seedA / 4294967296;
+      denseFaceRandB[i] = seedB / 4294967296;
+    }
+  }
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
@@ -462,6 +671,23 @@
     let smoothPtrY = 0;
     let nextBlinkAt = 2.9;
     let blinkAmount = 0;
+    let faceGazeX = 0;
+    let faceGazeY = 0;
+    const facePose = {
+      mouthOpen: 0,
+      browExpr: 0,
+      blink: 0,
+      gazeX: 0,
+      gazeY: 0,
+      breath: 1,
+      cosY: 1,
+      sinY: 0,
+      cosP: 1,
+      sinP: 0,
+      cosR: 1,
+      sinR: 0,
+      levitateY: 0,
+    };
 
     function computeAbstractTargets(t) {
       const rotA = t * 0.34;
@@ -559,26 +785,30 @@
         const u = faceU[i];
         const v = faceV[i];
 
+        x += (pRandA[i] - 0.5) * 0.0032;
+        y += (pRandB[i] - 0.5) * 0.0025;
+        z += (pRandC[i] - 0.5) * 0.0038;
+
         // Subtle animated brow expression
-        if (v > -0.32 && v < -0.20 && Math.abs(u) < 0.48) {
+        if (v > -0.46 && v < -0.34 && Math.abs(u) < 0.48) {
           const bMask = 1 - Math.abs(u) / 0.48;
           y += browExpr * bMask * (isThinking ? 1 : -1);
           crest = clamp(crest + (isThinking ? 0.08 : 0.04) * bMask, 0, 1);
         }
 
         // Dynamic jaw & lower-lip speech articulation
-        if (mouthOpen > 0.01 && v > 0.19 && v < 0.46 && Math.abs(u) < 0.34) {
-          const mMask = Math.exp(-Math.pow(u / 0.22, 2)) * clamp((v - 0.19) / 0.14, 0, 1) * clamp((0.46 - v) / 0.18, 0, 1);
+        if (mouthOpen > 0.01 && v > 0.02 && v < 0.33 && Math.abs(u) < 0.34) {
+          const mMask = Math.exp(-Math.pow(u / 0.22, 2)) * clamp((v - 0.02) / 0.14, 0, 1) * clamp((0.33 - v) / 0.18, 0, 1);
           y += mouthOpen * 0.068 * mMask;
           // Deepen inside mouth cavity when open
-          if (v > 0.20 && v < 0.26 && Math.abs(u) < 0.15) {
+          if (v > 0.055 && v < 0.12 && Math.abs(u) < 0.15) {
             z -= mouthOpen * 0.045;
             crest *= (1 - mouthOpen * 0.55);
           }
         }
 
         // Gentle eye-lid blink shading on orbital patch
-        if (blinkAmount > 0.05 && v > -0.21 && v < -0.12 && Math.abs(u) > 0.10 && Math.abs(u) < 0.32) {
+        if (blinkAmount > 0.05 && v > -0.36 && v < -0.27 && Math.abs(u) > 0.10 && Math.abs(u) < 0.32) {
           crest *= (1 - blinkAmount * 0.35);
         }
 
@@ -604,30 +834,46 @@
         const side = isRight ? 1 : -1;
         // Exact anatomical eye coordinates matching evalHumanHeadPoint socket (azim=±0.27, v=-0.165)
         const cxEye = side * 0.142;
-        const cyEye = -0.158;
+        const cyEye = -0.31;
         const czEye = 0.422;
 
         let ex, ey, ez, eCrest;
-        if (localK < 95) {
-          // Subtle almond eyelid crease & lash rim
-          const a = (localK / 95) * Math.PI * 2;
-          const upperCurve = Math.sin(a) < 0 ? 0.025 * eyeOpen : 0.017 * eyeOpen;
+        if (localK < 72) {
+          // Almond-shaped eyelid rim
+          const a = (localK / 72) * Math.PI * 2;
+          const upperCurve = Math.sin(a) < 0 ? 0.022 * eyeOpen : 0.015 * eyeOpen;
           ex = cxEye + Math.cos(a) * 0.056;
           ey = cyEye + Math.sin(a) * upperCurve;
           ez = czEye + Math.cos(a) * 0.008;
-          eCrest = Math.sin(a) < 0 ? 0.72 : 0.46; // Upper lid catches key light naturally
+          eCrest = Math.sin(a) < 0 ? 0.68 : 0.45;
         } else {
-          // Sculpted iris sphere & dark pupil with single tiny specular catchlight
-          const pIdx = localK - 95;
-          const radFrac = (pIdx % 7) / 6;
-          const ang = (pIdx / 105) * Math.PI * 2 + pRandA[idx] * 0.3;
-          const rad = radFrac * 0.024;
-          ex = cxEye + gazeX * 0.022 + Math.cos(ang) * rad;
-          ey = cyEye + (gazeY * 0.014 + Math.sin(ang) * rad) * eyeOpen;
-          ez = czEye + 0.006 + Math.sqrt(Math.max(0, 1 - radFrac * radFrac)) * 0.009;
-          // Dark pupil center, subtle luminous iris ring, tiny upper-left catchlight
-          const isCatchlight = radFrac > 0.35 && radFrac < 0.7 && Math.cos(ang) < -0.25 && Math.sin(ang) < -0.25;
-          eCrest = isCatchlight ? 0.94 : radFrac < 0.42 ? 0.18 : 0.56;
+          const pIdx = localK - 72;
+          const ang = pRandA[idx] * Math.PI * 2;
+          const radius = Math.sqrt(pRandB[idx]);
+          if (pIdx < 85) {
+            const halfHeight = 0.019 * (0.62 + 0.38 * Math.abs(Math.cos(ang)));
+            ex = cxEye + Math.cos(ang) * 0.047 * radius;
+            ey = cyEye + Math.sin(ang) * halfHeight * radius * eyeOpen;
+            ez = czEye + 0.004 + Math.sqrt(1 - radius * radius) * 0.004;
+            eCrest = 0.78;
+          } else if (pIdx < 120) {
+            const irisRadius = radius * 0.017;
+            ex = cxEye + gazeX * 0.018 + Math.cos(ang) * irisRadius;
+            ey = cyEye + (gazeY * 0.014 + Math.sin(ang) * irisRadius) * eyeOpen;
+            ez = czEye + 0.01 + Math.sqrt(1 - radius * radius) * 0.006;
+            eCrest = 0.54;
+          } else if (pIdx < 135) {
+            const pupilRadius = radius * 0.006;
+            ex = cxEye + gazeX * 0.018 + Math.cos(ang) * pupilRadius;
+            ey = cyEye + (gazeY * 0.014 + Math.sin(ang) * pupilRadius) * eyeOpen;
+            ez = czEye + 0.016;
+            eCrest = 0.12;
+          } else {
+            ex = cxEye + gazeX * 0.018 - 0.004;
+            ey = cyEye + (gazeY * 0.014 - 0.005) * eyeOpen;
+            ez = czEye + 0.022;
+            eCrest = 0.99;
+          }
         }
 
         const [fx, fy, fz] = rotateHead(ex, ey, ez);
@@ -637,57 +883,124 @@
         tgtCrest[idx] = eCrest;
       }
 
-      // 3. Textured Beard, Jawline & Crown Grain (400 sculpted micro-points inspired by bust texture)
-      for (let k = 0; k < BEARD_COUNT; k++) {
-        const idx = BEARD_START + k;
-        const isHairCrown = k < 150;
-        let u, v;
-        if (isHairCrown) {
-          u = (pRandA[idx] * 2 - 1) * 0.85;
-          v = -0.92 + pRandB[idx] * 0.38;
-        } else {
-          // Sculpted jawline & chin beard region
-          u = (pRandA[idx] * 2 - 1) * 0.68;
-          v = 0.08 + pRandB[idx] * 0.32;
-        }
-        const p = evalHumanHeadPoint(u, v);
-        // Offset infinitesimally outward along textured curl micro-relief
-        const lift = 0.008 + pRandC[idx] * 0.012;
-        let bx = p.x * (1 + lift);
-        let by = p.y;
-        let bz = p.z * (1 + lift);
-        if (!isHairCrown && mouthOpen > 0.01 && v > 0.19 && Math.abs(u) < 0.34) {
-          by += mouthOpen * 0.06 * (1 - Math.abs(u) / 0.34);
-        }
-        const [fx, fy, fz] = rotateHead(bx, by, bz);
+      // 3. Eyebrows frame the eyes and follow the brow ridge
+      for (let k = 0; k < BROW_COUNT; k++) {
+        const idx = BROW_START + k;
+        const isRight = k >= BROW_COUNT / 2;
+        const localK = k % (BROW_COUNT / 2);
+        const t = (localK + pRandA[idx] * 0.32) / (BROW_COUNT / 2 - 1 + 0.32);
+        const side = isRight ? 1 : -1;
+        const azim = side * (0.16 + t * 0.31);
+        const arch = Math.sin(t * Math.PI);
+        const p = evalHumanHeadPoint(azim / 1.38, -0.39 - arch * 0.018);
+        const [fx, fy, fz] = rotateHead(p.x, p.y, p.z + 0.012 + pRandC[idx] * 0.006);
         tgtX[idx] = fx;
         tgtY[idx] = fy;
         tgtZ[idx] = fz;
-        tgtCrest[idx] = isHairCrown ? 0.38 + pRandC[idx] * 0.18 : 0.42 + pRandC[idx] * 0.22;
+        tgtCrest[idx] = 0.38 + pRandC[idx] * 0.12;
       }
 
-      // 4. Subtle Ethereal Mirror Halo & Drifting Energy Mist (394 particles — delicate frame only!)
-      const haloTotal = PARTICLE_COUNT - HALO_START;
-      for (let k = 0; k < haloTotal; k++) {
-        const idx = HALO_START + k;
-        const frac = k / haloTotal;
-        const angle = frac * Math.PI * 2 + t * (k % 2 === 0 ? 0.09 : -0.14);
-        const layer = k % 3;
-        if (layer === 0) {
-          // Fine oval holographic frame
-          tgtX[idx] = Math.cos(angle) * 0.88;
-          tgtY[idx] = Math.sin(angle) * 1.12 + levitateY * 0.4;
-          tgtZ[idx] = Math.sin(angle * 3 + t) * 0.06 - 0.14;
-          tgtCrest[idx] = 0.55 + Math.sin(angle * 4 - t * 1.8) * 0.18 + smoothEnergy * 0.15;
-        } else {
-          // Soft ambient stardust around the holographic head
-          const spread = 0.92 + pRandA[idx] * 0.32 + Math.sin(t + pRandB[idx] * 6.28) * 0.06;
-          tgtX[idx] = Math.cos(angle) * 0.86 * spread;
-          tgtY[idx] = Math.sin(angle) * 1.08 * spread + levitateY * 0.3;
-          tgtZ[idx] = (pRandC[idx] - 0.5) * 0.45 - 0.18;
-          tgtCrest[idx] = 0.18 + pRandC[idx] * 0.25 + smoothEnergy * 0.15;
-        }
+      // 4. Additional stochastic samples keep the scanned skin continuous.
+      for (let idx = SURFACE_DETAIL_START; idx < PARTICLE_COUNT; idx++) {
+        const u = (pRandA[idx] * 2 - 1) * 0.9;
+        const v = -0.96 + pRandB[idx] * 1.52;
+        faceU[idx] = u;
+        faceV[idx] = v;
+        const p = evalHumanHeadPoint(u, v);
+        const [fx, fy, fz] = rotateHead(p.x, p.y, p.z + 0.008 + pRandC[idx] * 0.006);
+        tgtX[idx] = fx;
+        tgtY[idx] = fy;
+        tgtZ[idx] = fz;
+        tgtCrest[idx] = 0.38 + pRandC[idx] * 0.24;
       }
+
+    }
+
+    function computeScannedFaceTargets(t) {
+      const isThinking = currentMode === 'thinking' || avatarExpression === 'thinking';
+      const isSpeaking = currentMode === 'speaking' || avatarExpression === 'speaking' || smoothEnergy > 0.08;
+      const isGreeting = reactionPulse > 0.1 || avatarExpression === 'greeting';
+      faceGazeX = isThinking
+        ? 0.28 + Math.sin(t * 0.8) * 0.06
+        : pointerActive ? smoothPtrX * 0.35 : Math.sin(t * 0.5) * 0.12;
+      faceGazeY = isThinking
+        ? -0.2 + Math.cos(t * 0.65) * 0.05
+        : pointerActive ? smoothPtrY * 0.24 : Math.sin(t * 0.4) * 0.06;
+
+      const headYaw = (pointerActive ? smoothPtrX * 0.24 : Math.sin(t * 0.28) * 0.04) + (isThinking ? -0.08 : 0);
+      const headPitch = (pointerActive ? smoothPtrY * 0.16 : Math.sin(t * 0.5) * 0.035)
+        + (isSpeaking ? Math.sin(t * 4.5) * smoothEnergy * 0.07 : 0)
+        + (isThinking ? -0.07 : 0)
+        + (reactionPulse > 0 ? Math.sin(reactionPulse * Math.PI) * 0.1 : 0);
+      const headRoll = isThinking ? 0.07 : Math.sin(t * 0.35) * 0.02;
+      const cosY = Math.cos(headYaw), sinY = Math.sin(headYaw);
+      const cosP = Math.cos(headPitch), sinP = Math.sin(headPitch);
+      const cosR = Math.cos(headRoll), sinR = Math.sin(headRoll);
+      const levitateY = Math.sin(t * 1.15) * 0.018;
+      const breath = 1 + Math.sin(t * 1.05) * 0.012;
+      const mouthOpen = isSpeaking
+        ? clamp(smoothEnergy * 0.78 * (0.62 + 0.38 * Math.sin(t * 16)), 0.02, 0.85)
+        : isGreeting ? 0.08 : 0;
+      const browExpr = isThinking ? -0.018 : isGreeting ? 0.018 : 0;
+      facePose.mouthOpen = mouthOpen;
+      facePose.browExpr = browExpr;
+      facePose.blink = blinkAmount;
+      facePose.gazeX = faceGazeX;
+      facePose.gazeY = faceGazeY;
+      facePose.breath = breath;
+      facePose.cosY = cosY;
+      facePose.sinY = sinY;
+      facePose.cosP = cosP;
+      facePose.sinP = sinP;
+      facePose.cosR = cosR;
+      facePose.sinR = sinR;
+      facePose.levitateY = levitateY;
+
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const u = faceU[i];
+        const v = faceV[i];
+        const point = evalScannedFacePoint(u, v, mouthOpen, browExpr, blinkAmount, faceGazeX, faceGazeY);
+        let x = point.x * breath;
+        let y = point.y * breath;
+        let z = point.z * breath;
+        z += Math.sin(t * 1.7 + pRandB[i] * 36) * 0.0022;
+        const fringe = Math.max(0, (Math.abs(u) - 0.86) / 0.16, (v - 0.58) / 0.34);
+        if (fringe > 0 && pRandC[i] > 0.38) {
+          const drift = fringe * (0.025 + pRandA[i] * 0.055) * (0.6 + 0.4 * Math.sin(t * 0.85 + pRandA[i] * 14));
+          x += (x >= 0 ? 1 : -1) * drift;
+          y += (pRandB[i] - 0.35) * drift * 1.25;
+        }
+        const rx = x * cosR - y * sinR;
+        const ry = x * sinR + y * cosR;
+        const py = ry * cosP - z * sinP;
+        const pz = ry * sinP + z * cosP;
+        tgtX[i] = rx * cosY + pz * sinY;
+        tgtY[i] = py + levitateY;
+        tgtZ[i] = -rx * sinY + pz * cosY;
+
+        let crest = faceLight[i] - point.aoShadow * 0.72;
+        if (fringe > 0) crest *= 1 - fringe * 0.7;
+        if (reactionPulse > 0.05) {
+          const ring = Math.abs(Math.hypot(point.x, point.y + 0.15) - (1 - reactionPulse) * 1.1);
+          if (ring < 0.14) crest += (0.14 - ring) * 2 * reactionPulse;
+        }
+        tgtCrest[i] = clamp(crest, 0, 1);
+      }
+    }
+
+    function projectFacePoint(x, y, z, cx, cy, R) {
+      const sx = x * facePose.breath;
+      const sy = y * facePose.breath;
+      const sz = z * facePose.breath;
+      const rx = sx * facePose.cosR - sy * facePose.sinR;
+      const ry = sx * facePose.sinR + sy * facePose.cosR;
+      const py = ry * facePose.cosP - sz * facePose.sinP;
+      const pz = ry * facePose.sinP + sz * facePose.cosP;
+      const wx = rx * facePose.cosY + pz * facePose.sinY;
+      const wy = py + facePose.levitateY;
+      const wz = -rx * facePose.sinY + pz * facePose.cosY;
+      const perspective = 2.65 / (2.65 - wz * 0.72);
+      return [cx + wx * R * perspective, cy + wy * R * perspective, wz];
     }
 
     function fillSegment(startIdx, count, ax, ay, az, bx, by, bz, radiusA, radiusB, crestVal) {
@@ -936,10 +1249,100 @@
       }
     }
 
+    function populateDenseFacePoints(cx, cy, R) {
+      for (let point = 0; point < FACE_DENSE_COUNT; point++) {
+        const u = denseFaceRandA[point] * 1.8 - 0.9;
+        const v = -0.96 + denseFaceRandB[point] * 1.72;
+        denseFaceU[point] = u;
+        denseFaceV[point] = v;
+        const surf = evalScannedFacePoint(
+          u, v, facePose.mouthOpen, facePose.browExpr, facePose.blink, facePose.gazeX, facePose.gazeY,
+        );
+        const projected = projectFacePoint(surf.x, surf.y, surf.z, cx, cy, R);
+        denseFaceX[point] = projected[0];
+        denseFaceY[point] = projected[1];
+        denseFaceZ[point] = projected[2];
+        const sampleRow = clamp(Math.round((v + 1) * 0.5 * (FACE_ROWS - 1)), 0, FACE_ROWS - 1);
+        const sampleCol = clamp(Math.round((u + 1) * 0.5 * (FACE_COLS - 1)), 0, FACE_COLS - 1);
+        const baked = faceLight[sampleRow * FACE_COLS + sampleCol];
+        denseFaceCrest[point] = clamp(baked - surf.aoShadow * 0.72, 0, 1);
+      }
+    }
+
+    function drawFaceFeaturePoints(cx, cy, R, dpr) {
+      function drawPoint(az, v, color, radius, alpha) {
+        const point = evalScannedFacePoint(
+          az / 1.2, v, facePose.mouthOpen, facePose.browExpr, facePose.blink, facePose.gazeX, facePose.gazeY,
+        );
+        const projected = projectFacePoint(point.x, point.y, point.z, cx, cy, R);
+        if (projected[2] < -0.12) return;
+        ctx.fillStyle = `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(projected[0], projected[1], radius * dpr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const side of [-1, 1]) {
+        const centerAz = side * 0.3;
+        for (let i = 0; i <= 30; i++) {
+          const t = i / 30;
+          const az = centerAz + (t * 2 - 1) * 0.12 + Math.sin(i * 17.3 + side) * 0.002;
+          const arch = Math.sin(t * Math.PI);
+          const jitter = Math.sin(i * 8.7 + side) * 0.003;
+          drawPoint(az, -0.275 - arch * 0.035 + jitter, [169, 205, 246], 0.55, 0.5);
+          drawPoint(az, -0.275 + arch * 0.029 - jitter, [122, 155, 214], 0.48, 0.4);
+        }
+
+        const irisAz = centerAz + faceGazeX * 0.032;
+        const irisV = -0.275 + faceGazeY * 0.018;
+        for (let i = 0; i < 16; i++) {
+          const angle = (i / 16) * Math.PI * 2;
+          drawPoint(irisAz + Math.cos(angle) * 0.028, irisV + Math.sin(angle) * 0.026, [62, 177, 255], 0.55, 0.58);
+        }
+        for (let i = 0; i < 5; i++) {
+          const angle = (i / 5) * Math.PI * 2;
+          drawPoint(irisAz + Math.cos(angle) * 0.011, irisV + Math.sin(angle) * 0.012, [9, 15, 36], 0.5, 0.72);
+        }
+        drawPoint(irisAz - 0.009, irisV - 0.008, [235, 248, 255], 0.65, 0.78);
+
+        for (let i = 0; i <= 24; i++) {
+          const t = i / 24;
+          const az = side * (0.16 + t * 0.3);
+          const arch = Math.sin(t * Math.PI);
+          drawPoint(az, -0.36 - arch * 0.02, [118, 135, 181], 0.48, 0.32);
+        }
+      }
+
+      for (let i = 0; i <= 28; i++) {
+        const t = i / 28;
+        const v = -0.32 + t * 0.29;
+        const spread = Math.sin(t * Math.PI) * 0.035;
+        const az = Math.sin(i * 12.71) * spread;
+        drawPoint(az, v, [177, 200, 247], 0.6, 0.52);
+      }
+
+      for (const side of [-1, 1]) {
+        drawPoint(side * 0.055, -0.022, [35, 44, 84], 0.5, 0.62);
+        drawPoint(side * 0.047, -0.018, [48, 59, 104], 0.42, 0.5);
+      }
+
+      for (let i = 0; i <= 34; i++) {
+        const az = (i / 34 * 2 - 1) * 0.22 + Math.sin(i * 5.3) * 0.002;
+        const cupid = Math.exp(-Math.pow(az / 0.055, 2)) * 0.008;
+        const jitter = Math.sin(i * 7.61) * 0.006;
+        const upper = 0.1 + Math.abs(az) * 0.038 - cupid + jitter;
+        const lower = 0.158 + Math.abs(az) * 0.028 + facePose.mouthOpen * 0.055 - jitter;
+        const line = 0.126 + Math.abs(az) * 0.02;
+        drawPoint(az, upper, [222, 164, 220], 0.6, 0.58);
+        drawPoint(az, lower, [209, 146, 211], 0.62, 0.6);
+        drawPoint(az, line, [38, 22, 64], 0.48, 0.44);
+      }
+    }
+
     function renderParticleMorphFrame(w, h, dpr, dt) {
       const cx = w / 2;
       const cy = h / 2;
-      const scaleFactor = visualMode === 'walker' ? 0.36 : visualMode === 'face' ? 0.39 : 0.31;
+      const scaleFactor = visualMode === 'walker' ? 0.36 : visualMode === 'face' ? 0.48 : 0.31;
       const R = Math.min(w, h) * (scaleFactor + smoothEnergy * 0.035);
 
       const targetCool = currentMode === 'thinking' || avatarExpression === 'thinking'
@@ -955,22 +1358,24 @@
       }
       blinkAmount *= 0.78;
 
-      const aura = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R * 1.55);
-      if (coolBlend > 0.5) {
-        aura.addColorStop(0, `rgba(92, 148, 255, ${0.13 + smoothEnergy * 0.15})`);
-        aura.addColorStop(0.55, 'rgba(110, 68, 210, 0.06)');
-      } else {
-        aura.addColorStop(0, `rgba(218, 128, 56, ${0.12 + smoothEnergy * 0.16})`);
-        aura.addColorStop(0.55, 'rgba(92, 46, 132, 0.06)');
+      if (visualMode !== 'face') {
+        const aura = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R * 1.55);
+        if (coolBlend > 0.5) {
+          aura.addColorStop(0, `rgba(92, 148, 255, ${0.13 + smoothEnergy * 0.15})`);
+          aura.addColorStop(0.55, 'rgba(110, 68, 210, 0.06)');
+        } else {
+          aura.addColorStop(0, `rgba(218, 128, 56, ${0.12 + smoothEnergy * 0.16})`);
+          aura.addColorStop(0.55, 'rgba(92, 46, 132, 0.06)');
+        }
+        aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 1.55, 0, Math.PI * 2);
+        ctx.fill();
       }
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(cx, cy, R * 1.55, 0, Math.PI * 2);
-      ctx.fill();
 
       if (visualMode === 'face') {
-        computeRealisticFaceTargets(time);
+        computeScannedFaceTargets(time);
       } else if (visualMode === 'walker') {
         computeWalkerTargets(time, dt);
       } else {
@@ -1022,6 +1427,18 @@
         bucketLists[bucket].push(i);
       }
 
+      const denseFaceFade = visualMode === 'face'
+        ? morphAnim.active ? clamp((p - 0.72) / 0.28, 0, 1) : 1
+        : 0;
+      if (denseFaceFade > 0) {
+        populateDenseFacePoints(cx, cy, R);
+        for (let i = 0; i < FACE_DENSE_COUNT; i++) {
+          const normZ = clamp((denseFaceZ[i] + 1.35) / 2.7, 0, 0.999);
+          const bucket = Math.floor(normZ * DEPTH_BUCKETS);
+          bucketLists[bucket].push(-i - 1);
+        }
+      }
+
       for (let b = 0; b < DEPTH_BUCKETS; b++) {
         const list = bucketLists[b];
         if (!list.length) continue;
@@ -1030,16 +1447,102 @@
 
         for (let k = 0; k < list.length; k++) {
           const i = list[k];
-          const crest = projCrest[i];
-          const [r, g, bl] = paletteSample(crest, coolBlend);
-          const alpha = Math.min(1, baseAlpha * (0.42 + crest * 0.68));
-          const dotRadius = (0.58 + depthNorm * 0.72 + crest * 0.48) * dpr;
+          const isDenseFacePoint = i < 0;
+          const denseIndex = isDenseFacePoint ? -i - 1 : 0;
+          const crest = isDenseFacePoint ? denseFaceCrest[denseIndex] : projCrest[i];
+          const pointX = isDenseFacePoint ? denseFaceX[denseIndex] : projX[i];
+          const pointY = isDenseFacePoint ? denseFaceY[denseIndex] : projY[i];
+          let [r, g, bl] = paletteSample(crest, coolBlend);
+          let alpha = Math.min(1, baseAlpha * (0.42 + crest * 0.68));
+          let dotRadius = (0.58 + depthNorm * 0.72 + crest * 0.48) * dpr;
+          if (visualMode === 'face') {
+            const u = isDenseFacePoint ? denseFaceU[denseIndex] : faceU[i];
+            const v = isDenseFacePoint ? denseFaceV[denseIndex] : faceV[i];
+            const grain = isDenseFacePoint
+              ? ((denseIndex * 47 + 13) % 1000) / 1000
+              : pRandA[i];
+            const light = clamp(crest, 0, 1);
+            const fringe = Math.max(0, (Math.abs(u) - 0.84) / 0.2, (v - 0.56) / 0.36);
+            const low = coolBlend > 0.6 ? [19, 31, 62] : [30, 24, 59];
+            const mid = coolBlend > 0.6 ? [80, 153, 226] : [137, 100, 205];
+            const high = coolBlend > 0.6 ? [222, 243, 255] : [255, 229, 252];
+            const lit = clamp((light - 0.02) / 0.62, 0, 1);
+            const sparkle = clamp((light - 0.72) / 0.28, 0, 1);
+            r = lerp(lerp(low[0], mid[0], lit), high[0], sparkle);
+            g = lerp(lerp(low[1], mid[1], lit), high[1], sparkle);
+            bl = lerp(lerp(low[2], mid[2], lit), high[2], sparkle);
 
+            const az = u * 1.2;
+            const eyeCenter = az < 0 ? -0.3 : 0.3;
+            const eyeDx = az - eyeCenter - faceGazeX * 0.025;
+            const eyeDy = v + 0.275 - faceGazeY * 0.018;
+            const eyeMask = Math.exp(-Math.pow((az - eyeCenter) / 0.12, 4) - Math.pow((v + 0.275) / 0.046, 2));
+            const irisMask = Math.exp(-Math.pow(eyeDx / 0.034, 2) - Math.pow(eyeDy / 0.03, 2));
+            const pupilMask = Math.exp(-Math.pow(eyeDx / 0.014, 2) - Math.pow(eyeDy / 0.018, 2));
+            const eyeLight = Math.exp(-Math.pow((eyeDx + 0.012) / 0.007, 2) - Math.pow((eyeDy + 0.01) / 0.007, 2));
+            const eyeRim = Math.exp(-Math.pow((Math.abs(eyeDy) - 0.043) / 0.009, 2) - Math.pow(eyeDx / 0.135, 4));
+            const noseBridge = Math.exp(-Math.pow(az / 0.055, 2) - Math.pow((v + 0.15) / 0.19, 2));
+            const nostrils = Math.max(
+              faceGauss(az + 0.055, v + 0.02, 0.024, 0.014),
+              faceGauss(az - 0.055, v + 0.02, 0.024, 0.014),
+            );
+            const lipMask = faceGauss(az, v - 0.135, 0.22, 0.05);
+            const mouthLine = faceGauss(az, v - 0.128, 0.19, 0.009);
+            const sclera = eyeMask * (1 - irisMask * 0.8);
+            r = lerp(r, 228, sclera);
+            g = lerp(g, 239, sclera);
+            bl = lerp(bl, 255, sclera);
+            r = lerp(r, 38, irisMask * 0.9);
+            g = lerp(g, 147, irisMask * 0.9);
+            bl = lerp(bl, 246, irisMask * 0.9);
+            r = lerp(r, 7, pupilMask * 0.96);
+            g = lerp(g, 12, pupilMask * 0.96);
+            bl = lerp(bl, 30, pupilMask * 0.96);
+            r = lerp(r, 24, eyeRim * 0.78);
+            g = lerp(g, 34, eyeRim * 0.78);
+            bl = lerp(bl, 70, eyeRim * 0.78);
+            r = lerp(r, 255, eyeLight * 0.95);
+            g = lerp(g, 255, eyeLight * 0.95);
+            bl = lerp(bl, 255, eyeLight * 0.95);
+            r = lerp(r, 202, noseBridge * 0.55);
+            g = lerp(g, 223, noseBridge * 0.55);
+            bl = lerp(bl, 255, noseBridge * 0.55);
+            r = lerp(r, 12, nostrils * 0.88);
+            g = lerp(g, 13, nostrils * 0.88);
+            bl = lerp(bl, 30, nostrils * 0.88);
+            r = lerp(r, 225, lipMask * 0.7);
+            g = lerp(g, 151, lipMask * 0.7);
+            bl = lerp(bl, 220, lipMask * 0.7);
+            r = lerp(r, 16, mouthLine * 0.72);
+            g = lerp(g, 12, mouthLine * 0.72);
+            bl = lerp(bl, 34, mouthLine * 0.72);
+
+            r = Math.round(r);
+            g = Math.round(g);
+            bl = Math.round(bl);
+            alpha = (0.16 + light * 0.84) * (0.3 + depthNorm * 0.7) * (1 - clamp(fringe, 0, 0.94));
+            alpha = Math.max(alpha, eyeMask * 0.97, irisMask * 0.95, noseBridge * 0.9, nostrils * 0.9, lipMask * 0.92);
+            if (alpha < 0.04) continue;
+            dotRadius = (0.2 + grain * grain * 0.86) * (0.6 + light * 0.55) * dpr;
+            dotRadius = Math.max(dotRadius, eyeMask * 1.05 * dpr, irisMask * 0.7 * dpr, lipMask * 0.72 * dpr);
+            if (light > 0.84) {
+              ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${(alpha * 0.09).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(pointX, pointY, dotRadius * 2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          if (isDenseFacePoint) alpha *= denseFaceFade;
           ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${alpha.toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(projX[i], projY[i], dotRadius, 0, Math.PI * 2);
+          ctx.arc(pointX, pointY, dotRadius, 0, Math.PI * 2);
           ctx.fill();
         }
+      }
+
+      if (visualMode === 'face' && denseFaceFade > 0.98) {
+        drawFaceFeaturePoints(cx, cy, R, dpr);
       }
 
       if (morphAnim.active) {

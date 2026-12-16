@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { classifySpontaneousAvatar, invokeProvider, processTextTurn, runLocalFallback, transcribeAudio } from './pipeline.js';
+import { buildAtlasSystemPrompt } from './persona.js';
+import { pcm16ToWav, synthesizeGeminiTts, synthesizeSpeech } from './tts.js';
 import { executeTool, getActiveTimers, getStopwatchState, setUiNotifier } from './tools.js';
 import { getRuntimeCapabilities, resolveEngine } from './config.js';
 
@@ -240,7 +242,7 @@ test('local voice commands expose the tools and control the stopwatch', async ()
   await executeTool('reset_stopwatch');
 });
 
-test('local voice commands start the new games and request the lounge music approval', async () => {
+test('local voice commands start the new games and open lounge ambience immediately', async () => {
   const battleship = await runLocalFallback('Lance une bataille navale', {});
   assert.equal(battleship.toolsUsed[0].name, 'battleship_new_game');
 
@@ -257,7 +259,8 @@ test('local voice commands start the new games and request the lounge music appr
 
   const ambience = await runLocalFallback('Mode ambiance lounge', {});
   assert.equal(ambience.toolsUsed[0].name, 'start_ambience');
-  assert.match(ambience.reply, /Confirmation indisponible/);
+  assert.equal(ambience.toolsUsed[0].result.shown, true);
+  assert.match(ambience.reply, /Mode ambiance lounge activé/);
 });
 
 test('tool window notifications carry the requested focused section', async () => {
@@ -501,4 +504,83 @@ test('show_holoform supports Magic Mirror face, walker avatar, and spontaneous t
   assert.equal(classifySpontaneousAvatar('Partons en mission explorer ce parcours').mode, 'walker');
   assert.equal(classifySpontaneousAvatar('Bonjour Atlas, comment vas-tu ?', 'Bonjour ! Je pense pouvoir vous conseiller.'), null);
   assert.equal(classifySpontaneousAvatar('Combien font 2 + 2 ?'), null);
+});
+
+test('Groq cascades to fallback Groq model on 429 and uses compact prompt and selected tools', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    if (requests.length === 1) {
+      return {
+        ok: false,
+        status: 429,
+        text: async () => 'Rate limit reached for tokens per minute (TPM): Limit 8000',
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '100 euros valent 65595 francs CFA.' } }] }),
+    };
+  };
+
+  try {
+    const result = await invokeProvider(
+      'groq',
+      'Convertis 100 euros en XAF',
+      [],
+      { groqApiKey: 'groq-test-key', groqModel: 'openai/gpt-oss-120b', city: 'Brazzaville' },
+      null,
+    );
+    assert.equal(result.reply, '100 euros valent 65595 francs CFA.');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].body.model, 'openai/gpt-oss-120b');
+    assert.equal(requests[1].body.model, 'qwen/qwen3.8-27b');
+    assert.ok(requests[1].body.tools.some((t) => t.function.name === 'convert_currency'));
+    assert.ok(requests[1].body.tools.length <= 14);
+    assert.ok(requests[1].body.messages[0].content.length < buildAtlasSystemPrompt({ city: 'Brazzaville' }).length / 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('synthesizeSpeech falls back to Gemini TTS WAV when Edge TTS fails', async () => {
+  const pcm = Buffer.from([1, 0, 2, 0, 3, 0, 4, 0]);
+  const wav = pcm16ToWav(pcm, 24000);
+  assert.equal(wav.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(wav.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(wav.length, 44 + pcm.length);
+
+  const result = await synthesizeSpeech(
+    'Bonjour Exaucé.',
+    { geminiApiKey: 'gemini-test-key', ttsVoice: 'fr-FR-HenriNeural' },
+    {
+      edgeTts: async () => {
+        throw new Error('CERT_NOT_YET_VALID');
+      },
+      geminiTts: async (text, opts) => synthesizeGeminiTts(text, {
+        ...opts,
+        fetchImpl: async () => ({
+          ok: true,
+          json: async () => ({
+            candidates: [{
+              content: {
+                parts: [{
+                  inlineData: {
+                    mimeType: 'audio/L16;codec=pcm;rate=24000',
+                    data: pcm.toString('base64'),
+                  },
+                }],
+              },
+            }],
+          }),
+        }),
+      }),
+    },
+  );
+
+  assert.equal(result.provider, 'gemini-tts');
+  assert.equal(result.mimeType, 'audio/wav');
+  assert.equal(result.audio.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(result.audio.length, 44 + pcm.length);
 });

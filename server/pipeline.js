@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { buildAtlasSystemPrompt } from './persona.js';
-import { executeTool, getGeminiTools, getOpenAITools } from './tools.js';
-import { synthesizeEdgeTts } from './tts.js';
+import { executeTool, getGeminiTools, getOpenAITools, selectOpenAIToolsForTurn } from './tools.js';
+import { synthesizeSpeech } from './tts.js';
 import { isStandbyPhrase } from '../public/wake-phrases.js';
 import { assertNotEmergencyStopped, registerActiveAbortController } from './emergencyStop.js';
 import { assertMachinePermission } from './machinePermissions.js';
@@ -119,7 +119,7 @@ export async function transcribeAudio(audioBase64, mimeType = 'audio/wav', cfg =
   throw new Error('Aucune clé Groq, OpenAI ou Gemini configurée pour la transcription serveur. Utilise la reconnaissance vocale du navigateur ou ajoute une clé compatible.');
 }
 
-async function callOpenAICompatible({ endpoint, apiKey, model, messages, tools, extraHeaders = {} }) {
+async function callOpenAICompatible({ endpoint, apiKey, model, messages, tools, extraHeaders = {}, maxTokens = 600 }) {
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
@@ -133,7 +133,7 @@ async function callOpenAICompatible({ endpoint, apiKey, model, messages, tools, 
       tools,
       tool_choice: 'auto',
       temperature: 0.6,
-      max_tokens: 600,
+      max_tokens: maxTokens,
     }),
   });
 
@@ -158,19 +158,20 @@ function withDeviceLocation(toolName, args, location, userText) {
   return { ...args, latitude: location.latitude, longitude: location.longitude };
 }
 
-async function runOpenAILoop({ endpoint, apiKey, model, userText, history, cfg, location, extraHeaders }) {
-  const systemPrompt = buildAtlasSystemPrompt({ userName: cfg.userName, city: cfg.city, forVoice: true });
+async function runOpenAILoop({ endpoint, apiKey, model, userText, history, cfg, location, extraHeaders, compact = false, maxTokens = 600 }) {
+  const systemPrompt = buildAtlasSystemPrompt({ userName: cfg.userName, city: cfg.city, forVoice: true, compact });
+  const recentHistory = history.slice(compact ? -6 : -12);
   const messages = [
     { role: 'system', content: systemPrompt },
-    ...history.slice(-12).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
+    ...recentHistory.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
     { role: 'user', content: userText },
   ];
 
-  const tools = getOpenAITools();
+  const tools = compact ? selectOpenAIToolsForTurn(userText, history) : getOpenAITools();
   const toolsUsed = [];
 
   for (let step = 0; step < 5; step++) {
-    const data = await callOpenAICompatible({ endpoint, apiKey, model, messages, tools, extraHeaders });
+    const data = await callOpenAICompatible({ endpoint, apiKey, model, messages, tools, extraHeaders, maxTokens });
     const msg = data.choices?.[0]?.message;
     if (!msg) throw new Error('Réponse vide du modèle.');
 
@@ -571,12 +572,12 @@ export async function runLocalFallback(userText, cfg, location = null) {
   if (/\b(?:mode ambiance|ambiance lounge|ambiance tamisee|lumiere tamisee|eclairage tamise)\b/.test(normalizedQuery)) {
     const res = await executeTool('start_ambience');
     toolsUsed.push({ name: 'start_ambience', args: {}, result: res });
-    return {
-      reply: res.error
-        ? res.error
-        : 'Je prépare une ambiance lounge tamisée et vous demande confirmation avant de lancer la musique locale.',
-      toolsUsed,
-    };
+    const reply = res.musicStarted
+      ? res.alreadyPlaying
+        ? `Mode ambiance lounge activé. ${res.application} joue déjà votre sélection.`
+        : `Mode ambiance lounge activé. Lecture lancée dans ${res.application}.`
+      : `Mode ambiance lounge activé. ${res.error || 'Aucun lecteur musical local démarré.'}`;
+    return { reply, toolsUsed };
   }
 
   if (/\b(quitte|ferme|arrete|cache|masque)\b.*\b(immersion|avatar|plein ecran)\b|\b(affiche|reviens|montre)\b.*\b(interface|tableau de bord|hud)\b/.test(normalizedQuery)) {
@@ -1065,15 +1066,29 @@ export async function runLocalFallback(userText, cfg, location = null) {
 
 export async function invokeProvider(provider, userText, history, cfg, location) {
   if (provider === 'groq' && cfg.groqApiKey) {
-    return runOpenAILoop({
-      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-      apiKey: cfg.groqApiKey,
-      model: cfg.groqModel || 'openai/gpt-oss-120b',
-      userText,
-      history,
-      cfg,
-      location,
-    });
+    const candidates = [...new Set([cfg.groqModel || 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'])];
+    let groqErr = null;
+    for (const model of candidates) {
+      try {
+        return await runOpenAILoop({
+          endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+          apiKey: cfg.groqApiKey,
+          model,
+          userText,
+          history,
+          cfg,
+          location,
+          compact: true,
+          maxTokens: 450,
+        });
+      } catch (err) {
+        groqErr = err;
+        if (!/(429|404|413|rate limit|tokens per minute|request too large|model_not_found|decommissioned|overloaded)/i.test(err.message || '')) {
+          throw err;
+        }
+      }
+    }
+    throw groqErr;
   }
   if (provider === 'mistral' && cfg.mistralApiKey) {
     return runOpenAILoop({
@@ -1114,6 +1129,8 @@ export async function invokeProvider(provider, userText, history, cfg, location)
       history,
       cfg,
       location,
+      compact: true,
+      maxTokens: 500,
       extraHeaders: {
         'HTTP-Referer': 'http://localhost:3000',
         'X-Title': 'Atlas Assistant',
@@ -1265,14 +1282,15 @@ async function processTextTurnWithSignal(userText, history = [], { withTts = tru
   let ttsMimeType = null;
   if (withTts && result.reply) {
     try {
-      const mp3 = await synthesizeEdgeTts(result.reply, cfg.ttsVoice || 'fr-FR-HenriNeural');
-      if (mp3.length > 0) {
-        ttsAudioBase64 = mp3.toString('base64');
-        ttsMimeType = 'audio/mpeg';
+      const ttsResult = await synthesizeSpeech(result.reply, cfg);
+      if (ttsResult?.audio?.length > 0) {
+        ttsAudioBase64 = ttsResult.audio.toString('base64');
+        ttsMimeType = ttsResult.mimeType || 'audio/mpeg';
       }
     } catch {
-      // Frontend falls back to browser speechSynthesis if Edge TTS is unreachable
+      // Frontend falls back to browser speechSynthesis if all server TTS providers are unreachable
       ttsAudioBase64 = null;
+      ttsMimeType = null;
     }
   }
 

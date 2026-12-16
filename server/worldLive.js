@@ -74,26 +74,34 @@ export function scoreAndFilterWorldLiveItems(items, selectedTopic = 'all', selec
       continue;
     }
 
-    let score = 0;
+    let signalScore = 0;
     const reasons = [];
     for (const rule of SIGNAL_RULES) {
       if (rule.re.test(title)) {
-        score += rule.score;
+        signalScore += rule.score;
         if (!reasons.length) reasons.push(rule.label);
       }
     }
+    if (selectedTopic !== 'all' && TOPIC_MATCHERS[selectedTopic]?.test(title)) {
+      signalScore += 3;
+    }
+
+    let score = signalScore;
     if (selectedRegion !== 'world' && selectedRegion === item.region) {
       score += 1;
     }
 
     const publishedTime = Date.parse(item.publishedAt || '');
     const ageHours = Number.isFinite(publishedTime) ? Math.max(0, (nowMs - publishedTime) / 3_600_000) : 72;
-    if (ageHours < 2) score += 3;
-    else if (ageHours < 12) score += 2;
-    else if (ageHours < 24) score += 1;
+    if (signalScore > 0 || selectedTopic === 'sports') {
+      if (ageHours < 2) score += 3;
+      else if (ageHours < 12) score += 2;
+      else if (ageHours < 24) score += 1;
+    }
 
     scored.push({
       ...item,
+      signalScore,
       importanceScore: score,
       relevanceReason: reasons[0] || (item.topic === 'sports' ? 'Sport majeur' : 'Actualité clé'),
     });
@@ -104,10 +112,11 @@ export function scoreAndFilterWorldLiveItems(items, selectedTopic = 'all', selec
     || (Date.parse(b.publishedAt || '') || 0) - (Date.parse(a.publishedAt || '') || 0)
   );
 
-  const minScore = selectedTopic === 'sports' ? 1 : 3;
+  const minScore = selectedTopic === 'sports' ? 1 : 4;
   let filtered = scored.filter((item) => item.importanceScore >= minScore);
   if (filtered.length < 4 && scored.length > 0) {
-    filtered = scored.slice(0, 8);
+    const fallbackPool = scored.filter((item) => item.signalScore > 0);
+    filtered = (fallbackPool.length >= 4 ? fallbackPool : scored).slice(0, 8);
   }
 
   const deduped = [];

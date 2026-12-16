@@ -141,12 +141,20 @@ test('API keys are encrypted at rest and sensitive secrets/PII are redacted and 
   assert.throws(() => saveMemory(memFile, 'cle', 'gsk_1234567890abcdefghij'), /Stockage refusé/);
 });
 
-test('independent emergency stop aborts active tasks, blocks tool execution, and can be resumed', async () => {
+test('independent emergency stop aborts active tasks, blocks tool execution, and can be resumed', async (t) => {
+  const dir = makeTempDir(t, 'atlas-emergency-');
+  const stateFilePath = path.join(dir, 'emergency.json');
+  const auditFilePath = path.join(dir, 'audit.jsonl');
   const controller = new AbortController();
   registerActiveAbortController(controller);
 
   try {
-    const stopped = triggerEmergencyStop({ reason: 'Test unitaire arrêt urgence', machineId: 'test' });
+    const stopped = triggerEmergencyStop({
+      reason: 'Test unitaire arrêt urgence',
+      machineId: 'test',
+      stateFilePath,
+      auditFilePath,
+    });
     assert.equal(stopped.active, true);
     assert.equal(isEmergencyStopped(), true);
     assert.equal(controller.signal.aborted, true);
@@ -154,10 +162,19 @@ test('independent emergency stop aborts active tasks, blocks tool execution, and
     await assert.rejects(() => executeTool('calculate', { expression: '1+1' }), /Arrêt d’urgence actif/);
     assert.throws(() => runIsolatedJavaScript('console.log(1)'), /Arrêt d’urgence actif/);
   } finally {
-    const resumed = resumeFromEmergencyStop({ machineId: 'test' });
+    const resumed = resumeFromEmergencyStop({
+      machineId: 'test',
+      stateFilePath,
+      auditFilePath,
+    });
     assert.equal(resumed.active, false);
     assert.equal(getEmergencyState().active, false);
   }
+
+  const savedState = JSON.parse(fs.readFileSync(stateFilePath, 'utf8'));
+  assert.equal(savedState.active, false);
+  assert.equal(verifyAuditIntegrity(auditFilePath).valid, true);
+  assert.equal(readAuditLogs({ limit: 10, filePath: auditFilePath }).length, 2);
 });
 
 test('audit log maintains a tamper-evident SHA-256 hash chain', (t) => {

@@ -98,28 +98,6 @@ body {
   flex: 0 1 340px;
 }
 
-.brand-emblem {
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--line-strong);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #0c0d0f;
-}
-
-.brand-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--gold);
-}
-
-.brand-dot.listening { background: var(--gold); }
-.brand-dot.speaking { background: var(--alert); }
-.brand-dot.error { background: var(--alert); }
-
 .brand h1 {
   font-size: 0.92rem;
   font-weight: 600;
@@ -168,44 +146,6 @@ button.hud-tab:hover {
   border-right: 1px solid var(--line);
   min-width: 108px;
   text-align: center;
-}
-
-.weather-widget {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 88px;
-  padding: 0 8px;
-  color: var(--ivory);
-}
-
-.weather-icon {
-  color: var(--gold);
-  font-size: 1.1rem;
-  line-height: 1;
-}
-
-.weather-reading {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.weather-reading strong {
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  font-weight: 500;
-  line-height: 1;
-}
-
-.weather-reading small {
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 0.48rem;
-  letter-spacing: 0.08em;
-  line-height: 1;
-  white-space: nowrap;
 }
 
 .workspace {
@@ -1130,14 +1070,9 @@ button.hud-tab:hover {
   }
 
   .brand { gap: 6px; flex-basis: auto; }
-  .brand-emblem { width: 22px; height: 22px; }
   .brand h1 { font-size: 0.76rem; }
   .topbar-actions { gap: 4px; }
   .hud-clock { min-width: 0; padding: 0 4px; font-size: 0.66rem; }
-  .weather-widget { min-width: 0; gap: 3px; padding: 0 2px; }
-  .weather-icon { font-size: 0.9rem; }
-  .weather-reading strong { font-size: 0.66rem; }
-  .weather-reading small { display: none; }
   .topbar-actions .btn-ghost { padding: 5px 6px; font-size: 0.52rem; }
   .hands-free-label { display: none; }
   #settingsModal { padding: 8px; align-items: flex-start; }
@@ -1152,14 +1087,40 @@ button.hud-tab:hover {
   .code-messages { min-height: 80px; padding: 8px; }
   .code-privacy-note { font-size: 0.62rem; }
   .workspace {
-    height: calc(100vh - 48px);
-    grid-template-columns: minmax(145px, 0.78fr) minmax(0, 1.22fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 0.9fr);
-    gap: 4px;
-    padding: 4px;
+    height: auto;
+    min-height: calc(100vh - 48px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    gap: 6px;
+    padding: 6px;
+    overflow-y: auto;
   }
 
-  .side-col { gap: 4px; }
+  .center-stage {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: 300px;
+    padding: 8px;
+    gap: 6px;
+  }
+
+  .left-col {
+    grid-column: 1;
+    grid-row: 2;
+    height: auto;
+    overflow: visible;
+  }
+
+  .right-col {
+    grid-column: 1;
+    grid-row: 3;
+    height: auto;
+    overflow: visible;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .side-col { gap: 6px; }
   .hud-panel { padding: 7px; }
   .left-col > .hud-panel:first-child { flex-basis: 130px; }
   .left-col > .hud-panel:first-child .panel-head { margin: -7px -7px 6px; padding: 6px 7px; }
@@ -3880,6 +3841,40 @@ body.dashboard-awakening #globeStage .standby-indicator {
   overflow-y: auto;
 }
 
+.document-convert {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 18px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(8, 9, 11, 0.72);
+}
+
+.document-convert h3 {
+  margin: 0;
+  color: var(--ivory);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+}
+
+.document-convert label {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.document-convert input,
+.document-convert select {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #08090b;
+  color: var(--text);
+  font: 0.78rem/1.45 var(--font);
+}
+
 .documents-form {
   padding: 16px 18px 18px;
   display: flex;
@@ -3992,6 +3987,7 @@ body.dashboard-awakening #globeStage .standby-indicator {
   .media-link-form label { width: 100%; }
   .media-link-form .btn-primary { padding: 7px; }
   .documents-modal { width: calc(100vw - 12px); max-height: calc(100vh - 12px); }
+  .document-convert { margin: 0 12px; }
   .documents-form { padding: 12px; }
   .documents-actions { justify-content: stretch; }
   .documents-actions button { flex: 1 1 auto; }
@@ -4415,6 +4411,8 @@ body:not(.dashboard-awake) .text-chat-stage {
 }
 
 .code-form textarea,
+.document-convert input,
+.document-convert select,
 .documents-form input,
 .documents-form select,
 .documents-form textarea,

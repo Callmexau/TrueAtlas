@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 
-import { ensureConfigSecretsEncrypted, getPublicConfig, getRuntimeCapabilities, saveConfig } from './config.js';
+import { ensureConfigSecretsEncrypted, getPublicConfig, getRuntimeCapabilities, loadConfig, saveConfig } from './config.js';
 import { readAuditLogs, recordAuditEvent, verifyAuditIntegrity } from './auditLog.js';
 import {
   getEmergencyState,
@@ -42,6 +42,7 @@ import {
 } from './strategyGames.js';
 import { attachLiveSession } from './liveProxy.js';
 import { processTextTurn, transcribeAudio } from './pipeline.js';
+import { convertDocument } from './documentConversions.js';
 import {
   analyzeImage,
   createExcelDocument,
@@ -70,7 +71,7 @@ import {
   updateEvent,
   updateTask,
 } from './tools.js';
-import { AVAILABLE_TTS_VOICES, synthesizeEdgeTts } from './tts.js';
+import { AVAILABLE_TTS_VOICES, synthesizeSpeech } from './tts.js';
 import { getWorldScout } from './worldScout.js';
 import { getWorldLive } from './worldLive.js';
 import {
@@ -513,6 +514,26 @@ app.post('/api/documents/excel', async (req, res) => {
   }
 });
 
+app.post('/api/documents/convert/:conversion', (req, res, next) => {
+  express.raw({ type: 'application/octet-stream', limit: '10mb' })(req, res, (error) => {
+    if (!error) return next();
+    const status = error.status === 413 ? 413 : 400;
+    res.status(status).json({
+      error: status === 413 ? 'Le fichier dépasse la limite de 10 Mo.' : 'Le fichier envoyé est invalide.',
+    });
+  });
+}, async (req, res) => {
+  try {
+    const result = await convertDocument({ conversion: req.params.conversion, file: req.body });
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('X-Atlas-File-Extension', result.extension);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(result.buffer);
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'Conversion du document impossible.' });
+  }
+});
+
 app.get('/api/timers', (_req, res) => {
   res.json({ timers: getActiveTimers() });
 });
@@ -768,13 +789,17 @@ app.post('/api/pipeline/voice', async (req, res) => {
     if (!cleanTranscript || cleanTranscript.length < 1) {
       const reply = "Je vous ai entendu, mais je n'ai pas compris. Pouvez-vous répéter ?";
       let ttsAudioBase64 = null;
+      let ttsMimeType = null;
       if (withTts) {
         try {
-          const cfg = getPublicConfig();
-          const mp3 = await synthesizeEdgeTts(reply, cfg.ttsVoice);
-          if (mp3.length > 0) ttsAudioBase64 = mp3.toString('base64');
+          const ttsResult = await synthesizeSpeech(reply, loadConfig());
+          if (ttsResult?.audio?.length > 0) {
+            ttsAudioBase64 = ttsResult.audio.toString('base64');
+            ttsMimeType = ttsResult.mimeType || 'audio/mpeg';
+          }
         } catch {
           ttsAudioBase64 = null;
+          ttsMimeType = null;
         }
       }
       return res.json({
@@ -783,7 +808,7 @@ app.post('/api/pipeline/voice', async (req, res) => {
         reply,
         toolsUsed: [],
         ttsAudioBase64,
-        ttsMimeType: ttsAudioBase64 ? 'audio/mpeg' : null,
+        ttsMimeType,
       });
     }
     const result = await processTextTurn(transcript, history, { withTts, location });
@@ -794,15 +819,15 @@ app.post('/api/pipeline/voice', async (req, res) => {
   }
 });
 
-// Dedicated Edge TTS endpoint (for timer alerts or browser-STT hybrid mode)
+// Dedicated TTS endpoint (Edge TTS primary, Gemini TTS WAV fallback)
 app.post('/api/tts', async (req, res) => {
   try {
     const { text, voice } = req.body || {};
     if (!text) return res.status(400).json({ error: 'Texte requis.' });
-    const cfg = getPublicConfig();
-    const mp3 = await synthesizeEdgeTts(text, voice || cfg.ttsVoice);
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.send(mp3);
+    const cfg = loadConfig();
+    const ttsResult = await synthesizeSpeech(text, { ...cfg, ttsVoice: voice || cfg.ttsVoice });
+    res.setHeader('Content-Type', ttsResult.mimeType || 'audio/mpeg');
+    res.send(ttsResult.audio);
   } catch (err) {
     res.status(500).json({ error: err.message || 'Erreur synthèse vocale.' });
   }

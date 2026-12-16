@@ -116,12 +116,7 @@ const els = {
   machineActionDetails: document.getElementById('machineActionDetails'),
   btnRejectMachineAction: document.getElementById('btnRejectMachineAction'),
   btnApproveMachineAction: document.getElementById('btnApproveMachineAction'),
-  connDot: document.getElementById('connDot'),
   hudClock: document.getElementById('hudClock'),
-  weatherWidget: document.getElementById('weatherWidget'),
-  weatherIcon: document.getElementById('weatherIcon'),
-  weatherTemperature: document.getElementById('weatherTemperature'),
-  weatherPlace: document.getElementById('weatherPlace'),
   taskWeatherWidget: document.getElementById('taskWeatherWidget'),
   taskWeatherIcon: document.getElementById('taskWeatherIcon'),
   taskWeatherTemperature: document.getElementById('taskWeatherTemperature'),
@@ -151,6 +146,10 @@ const els = {
   btnOpenDocuments: document.getElementById('btnOpenDocuments'),
   documentsModal: document.getElementById('documentsModal'),
   btnCloseDocuments: document.getElementById('btnCloseDocuments'),
+  documentConversion: document.getElementById('documentConversion'),
+  documentConvertFile: document.getElementById('documentConvertFile'),
+  documentConvertStatus: document.getElementById('documentConvertStatus'),
+  btnConvertDocument: document.getElementById('btnConvertDocument'),
   documentsForm: document.getElementById('documentsForm'),
   documentKind: document.getElementById('documentKind'),
   documentTitle: document.getElementById('documentTitle'),
@@ -161,6 +160,7 @@ const els = {
   excelEditor: document.getElementById('excelEditor'),
   documentsStatus: document.getElementById('documentsStatus'),
   btnGenerateDocumentDraft: document.getElementById('btnGenerateDocumentDraft'),
+  btnExportDocument: document.getElementById('btnExportDocument'),
   btnCognitiveMap: document.getElementById('btnCognitiveMap'),
   cognitiveMapModal: document.getElementById('cognitiveMapModal'),
   btnCloseCognitiveMap: document.getElementById('btnCloseCognitiveMap'),
@@ -199,7 +199,6 @@ const els = {
   textChatStatus: document.getElementById('textChatStatus'),
   btnExitTextChat: document.getElementById('btnExitTextChat'),
   btnClearTextChat: document.getElementById('btnClearTextChat'),
-  muteOutLabel: document.getElementById('muteOutLabel'),
   btnMenu: document.getElementById('btnMenu'),
   toolsModal: document.getElementById('toolsModal'),
   toolsModalTitle: document.getElementById('toolsModalTitle'),
@@ -532,9 +531,6 @@ function setMode(mode, detail = '') {
   els.statusTag.textContent = labels[mode] || mode.toUpperCase();
   if (detail) els.statusDetail.textContent = detail;
 
-  els.connDot.className = 'brand-dot';
-  if (mode === 'listening') els.connDot.classList.add('listening');
-  if (mode === 'speaking' || mode === 'thinking') els.connDot.classList.add('speaking');
   els.globeStage?.setAttribute(
     'aria-label',
     state.sessionActive ? 'Mettre fin à la session vocale Atlas' : 'Activer la conversation avec Atlas'
@@ -732,9 +728,6 @@ function weatherIconFor(code) {
 }
 
 function setWeatherStatus(status, icon = '◌') {
-  if (els.weatherTemperature) els.weatherTemperature.textContent = '--°';
-  if (els.weatherPlace) els.weatherPlace.textContent = status;
-  if (els.weatherIcon) els.weatherIcon.textContent = icon;
   if (els.taskWeatherTemperature) els.taskWeatherTemperature.textContent = '--°';
   if (els.taskWeatherPlace) els.taskWeatherPlace.textContent = status;
   if (els.taskWeatherIcon) els.taskWeatherIcon.textContent = icon;
@@ -750,19 +743,11 @@ async function loadWeatherForDeviceLocation(location) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Météo indisponible.');
 
-  if (els.weatherTemperature) {
-    els.weatherTemperature.textContent = `${Math.round(data.temperatureC)}°`;
-  }
-  if (els.weatherPlace) els.weatherPlace.textContent = 'APPAREIL';
-  if (els.weatherIcon) els.weatherIcon.textContent = weatherIconFor(data.weatherCode);
   if (els.taskWeatherTemperature) els.taskWeatherTemperature.textContent = `${Math.round(data.temperatureC)}°`;
   if (els.taskWeatherPlace) els.taskWeatherPlace.textContent = 'APPAREIL';
   if (els.taskWeatherIcon) els.taskWeatherIcon.textContent = weatherIconFor(data.weatherCode);
   if (els.taskWeatherCondition) {
     els.taskWeatherCondition.textContent = `${data.condition} · Ressenti ${Math.round(data.feelsLikeC)}°`;
-  }
-  if (els.weatherWidget) {
-    els.weatherWidget.title = `${data.condition} · Ressenti ${Math.round(data.feelsLikeC)}° · Position de l’appareil`;
   }
   if (els.taskWeatherWidget) {
     els.taskWeatherWidget.title = `${data.condition} · Ressenti ${Math.round(data.feelsLikeC)}° · Position de l’appareil`;
@@ -1376,7 +1361,6 @@ function showMachineActionConfirmation(message) {
     open_folder: 'ouvrir un dossier',
     launch_application: 'lancer une application',
     interact_with_application: 'interagir avec une application',
-    start_ambience: 'ouvrir le mode ambiance et démarrer la musique locale',
     open_url: 'ouvrir un site web',
     manage_tasks: 'modifier le gestionnaire de tâches',
     manage_events: 'modifier l’agenda',
@@ -2760,7 +2744,7 @@ function renderCodeMessage(role, text, filesChanged = []) {
 }
 
 async function refreshCodeContext() {
-  els.codeStatus.textContent = 'Vérification du modèle local…';
+  els.codeStatus.textContent = 'Vérification du moteur IA…';
   els.codeScriptStatus.textContent = 'Chargement…';
   try {
     const [statusResponse, scriptsResponse] = await Promise.all([
@@ -3451,6 +3435,47 @@ async function exportDocument(event) {
   }
 }
 
+async function convertDocumentFile() {
+  const file = els.documentConvertFile.files?.[0];
+  if (!file) {
+    els.documentConvertStatus.textContent = 'Choisis un fichier à convertir.';
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    els.documentConvertStatus.textContent = 'Le fichier dépasse la limite de 10 Mo.';
+    return;
+  }
+
+  const conversion = els.documentConversion.value;
+  const extension = conversion === 'pdf-to-word' ? 'docx' : 'pdf';
+  els.btnConvertDocument.disabled = true;
+  els.documentConvertStatus.textContent = 'Conversion locale en cours…';
+  try {
+    const response = await fetch(`/api/documents/convert/${encodeURIComponent(conversion)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || `Erreur serveur (${response.status}).`);
+    }
+
+    const downloadUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*]+/g, '-').trim() || 'atlas';
+    link.href = downloadUrl;
+    link.download = `${baseName}.${extension}`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    els.documentConvertStatus.textContent = 'Conversion terminée. Le fichier converti a été téléchargé.';
+  } catch (error) {
+    els.documentConvertStatus.textContent = `Conversion impossible : ${error.message}`;
+  } finally {
+    els.btnConvertDocument.disabled = false;
+  }
+}
+
 function formatToolTime(milliseconds, roundUp = false) {
   const totalSeconds = Math.max(0, (roundUp ? Math.ceil : Math.floor)(milliseconds / 1000));
   const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
@@ -3828,8 +3853,9 @@ function openToolsModal(section = 'all') {
     stopwatch: ['CHRONOMÈTRE', 'Temps écoulé au centième · basé sur une horloge monotone'],
     calculator: ['CALCULATRICE', 'Calcul sécurisé · résultat affiché dans cette fenêtre'],
     recorder: ['ENREGISTREUR VOCAL', 'Audio enregistré localement · le microphone démarre après votre clic'],
-    code: ['ATELIER DE CODE', 'Analyse locale du workspace · modifications explicites uniquement'],
+    code: ['ATELIER DE CODE', 'Analyse IA du workspace · modifications explicites uniquement'],
     'cognitive-map': ['CARTOGRAPHIE COGNITIVE', 'Cartes mentales · connaissances · stratégies · projets'],
+    security: ['CENTRE DE SÉCURITÉ', 'Permissions par machine · journal d’activité SHA-256'],
     dice: ['DÉ À 6 FACES', 'Lancer animé · résultat aléatoire sécurisé de 1 à 6'],
     coin: ['PILE OU FACE', 'Lancer animé · résultat aléatoire sécurisé et équiprobable'],
   };
@@ -4235,6 +4261,7 @@ document.getElementById('btnExitTicTacToe')?.addEventListener('click', showHolof
 document.getElementById('btnExitConnectFour')?.addEventListener('click', showHoloformStage);
 els.documentKind?.addEventListener('change', updateDocumentEditor);
 els.btnGenerateDocumentDraft?.addEventListener('click', generateDocumentDraft);
+els.btnConvertDocument?.addEventListener('click', convertDocumentFile);
 els.documentsForm?.addEventListener('submit', exportDocument);
 els.btnCloseDocuments?.addEventListener('click', closeDocumentsModal);
 els.documentsModal?.addEventListener('click', (event) => {
@@ -4283,7 +4310,6 @@ els.btnMuteOut?.addEventListener('click', () => {
   els.btnMuteOut.classList.toggle('muted', state.mutedOutput);
   els.btnMuteOut.setAttribute('aria-pressed', String(state.mutedOutput));
   els.btnMuteOut.title = state.mutedOutput ? 'Voix d’Atlas coupée (cliquer pour activer)' : 'Voix d’Atlas active (cliquer pour couper)';
-  if (els.muteOutLabel) els.muteOutLabel.textContent = state.mutedOutput ? 'VOIX OFF' : 'VOIX ON';
   if (state.mutedOutput) stopAllPlayback();
 });
 
@@ -4526,6 +4552,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 els.btnSecurity?.addEventListener('click', () => {
+  if (!closeToolsForMenuNavigation()) return;
   els.securityModal?.classList.remove('hidden');
   refreshAuditLogs();
   refreshMachinesPermissions();

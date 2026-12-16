@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactSensitiveData } from './securityPrivacy.js';
@@ -8,6 +9,33 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../data');
 const AUDIT_LOG_PATH = path.join(DATA_DIR, 'audit.jsonl');
 const MAX_AUDIT_BYTES = 2 * 1024 * 1024;
+let testAuditCleanupRegistered = false;
+
+function isRunningUnderTest() {
+  return Boolean(process.env.NODE_TEST_CONTEXT)
+    || process.argv.includes('--test')
+    || process.execArgv.includes('--test')
+    || process.execArgv.some((arg) => arg.startsWith('--test-reporter'));
+}
+
+function getDefaultAuditLogPath() {
+  if (process.env.ATLAS_AUDIT_LOG_PATH) return process.env.ATLAS_AUDIT_LOG_PATH;
+  if (isRunningUnderTest()) {
+    const tempPath = path.join(os.tmpdir(), `atlas-test-audit-${process.pid}.jsonl`);
+    if (!testAuditCleanupRegistered) {
+      testAuditCleanupRegistered = true;
+      process.once('exit', () => {
+        try {
+          fs.rmSync(tempPath, { force: true });
+        } catch {
+          // ignore cleanup failures on exit
+        }
+      });
+    }
+    return tempPath;
+  }
+  return AUDIT_LOG_PATH;
+}
 
 function computeEntryHash(prevHash, payload) {
   return crypto
@@ -16,7 +44,7 @@ function computeEntryHash(prevHash, payload) {
     .digest('hex');
 }
 
-function getLastHash(filePath = AUDIT_LOG_PATH) {
+function getLastHash(filePath = getDefaultAuditLogPath()) {
   if (!fs.existsSync(filePath)) return 'GENESIS';
   const raw = fs.readFileSync(filePath, 'utf8').trim();
   if (!raw) return 'GENESIS';
@@ -48,7 +76,7 @@ export function recordAuditEvent({
   status = 'ok',
   machineId = 'local',
   details = {},
-  filePath = AUDIT_LOG_PATH,
+  filePath = getDefaultAuditLogPath(),
 } = {}) {
   try {
     const dir = path.dirname(filePath);
@@ -78,7 +106,7 @@ export function recordAuditEvent({
   }
 }
 
-export function readAuditLogs({ limit = 80, category = '', filePath = AUDIT_LOG_PATH } = {}) {
+export function readAuditLogs({ limit = 80, category = '', filePath = getDefaultAuditLogPath() } = {}) {
   if (!fs.existsSync(filePath)) return [];
   const raw = fs.readFileSync(filePath, 'utf8').trim();
   if (!raw) return [];
@@ -99,7 +127,7 @@ export function readAuditLogs({ limit = 80, category = '', filePath = AUDIT_LOG_
   return entries.slice(-capped).reverse();
 }
 
-export function verifyAuditIntegrity(filePath = AUDIT_LOG_PATH) {
+export function verifyAuditIntegrity(filePath = getDefaultAuditLogPath()) {
   if (!fs.existsSync(filePath)) {
     return { valid: true, count: 0 };
   }

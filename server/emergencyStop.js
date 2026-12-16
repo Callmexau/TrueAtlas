@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordAuditEvent } from './auditLog.js';
@@ -6,6 +7,33 @@ import { recordAuditEvent } from './auditLog.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../data');
 const EMERGENCY_STATE_PATH = path.join(DATA_DIR, 'emergency.json');
+let testStateCleanupRegistered = false;
+
+function isRunningUnderTest() {
+  return Boolean(process.env.NODE_TEST_CONTEXT)
+    || process.argv.includes('--test')
+    || process.execArgv.includes('--test')
+    || process.execArgv.some((arg) => arg.startsWith('--test-reporter'));
+}
+
+function getDefaultEmergencyStatePath() {
+  if (process.env.ATLAS_EMERGENCY_STATE_PATH) return process.env.ATLAS_EMERGENCY_STATE_PATH;
+  if (isRunningUnderTest()) {
+    const tempPath = path.join(os.tmpdir(), `atlas-test-emergency-${process.pid}.json`);
+    if (!testStateCleanupRegistered) {
+      testStateCleanupRegistered = true;
+      process.once('exit', () => {
+        try {
+          fs.rmSync(tempPath, { force: true });
+        } catch {
+          // ignore cleanup failures on exit
+        }
+      });
+    }
+    return tempPath;
+  }
+  return EMERGENCY_STATE_PATH;
+}
 
 let state = {
   active: false,
@@ -21,10 +49,10 @@ const activeChildProcesses = new Set();
 const abortHooks = new Set();
 let broadcastNotifier = null;
 
-function loadEmergencyState() {
+function loadEmergencyState(stateFilePath = getDefaultEmergencyStatePath()) {
   try {
-    if (fs.existsSync(EMERGENCY_STATE_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(EMERGENCY_STATE_PATH, 'utf8'));
+    if (fs.existsSync(stateFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(stateFilePath, 'utf8'));
       if (parsed && typeof parsed.active === 'boolean') {
         state = {
           active: parsed.active,
@@ -39,9 +67,10 @@ function loadEmergencyState() {
   }
 }
 
-function saveEmergencyState() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(EMERGENCY_STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
+function saveEmergencyState(stateFilePath = getDefaultEmergencyStatePath()) {
+  const dir = path.dirname(stateFilePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(stateFilePath, JSON.stringify(state, null, 2), 'utf8');
 }
 
 loadEmergencyState();
@@ -84,14 +113,19 @@ export function assertNotEmergencyStopped() {
   }
 }
 
-export function triggerEmergencyStop({ reason = 'Arrêt d’urgence déclenché manuellement.', machineId = 'local' } = {}) {
+export function triggerEmergencyStop({
+  reason = 'Arrêt d’urgence déclenché manuellement.',
+  machineId = 'local',
+  stateFilePath = getDefaultEmergencyStatePath(),
+  auditFilePath,
+} = {}) {
   state = {
     active: true,
     reason: String(reason || 'Arrêt d’urgence déclenché manuellement.'),
     triggeredAt: new Date().toISOString(),
     triggeredBy: String(machineId || 'local'),
   };
-  saveEmergencyState();
+  saveEmergencyState(stateFilePath);
 
   for (const controller of [...activeAbortControllers]) {
     try {
@@ -139,6 +173,7 @@ export function triggerEmergencyStop({ reason = 'Arrêt d’urgence déclenché 
     status: 'blocked',
     machineId,
     details: { reason: state.reason },
+    ...(auditFilePath ? { filePath: auditFilePath } : {}),
   });
 
   if (broadcastNotifier) {
@@ -148,20 +183,25 @@ export function triggerEmergencyStop({ reason = 'Arrêt d’urgence déclenché 
   return getEmergencyState();
 }
 
-export function resumeFromEmergencyStop({ machineId = 'local' } = {}) {
+export function resumeFromEmergencyStop({
+  machineId = 'local',
+  stateFilePath = getDefaultEmergencyStatePath(),
+  auditFilePath,
+} = {}) {
   state = {
     active: false,
     reason: '',
     triggeredAt: null,
     triggeredBy: null,
   };
-  saveEmergencyState();
+  saveEmergencyState(stateFilePath);
 
   recordAuditEvent({
     category: 'security',
     action: 'emergency_resume',
     status: 'ok',
     machineId,
+    ...(auditFilePath ? { filePath: auditFilePath } : {}),
   });
 
   if (broadcastNotifier) {

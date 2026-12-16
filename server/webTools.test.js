@@ -113,15 +113,22 @@ test('scoreAndFilterWorldLiveItems excludes noise/gossip and prioritizes high-im
   const now = Date.parse('2026-12-12T09:00:00Z');
   const raw = [
     { topic: 'all', region: 'world', title: 'Celebrity wedding photos go viral on Instagram', link: 'https://bbc.co.uk/1', publishedAt: '2026-12-12T08:45:00Z' },
+    { topic: 'all', region: 'world', title: 'Local chef wins regional baking contest in quiet town', link: 'https://bbc.co.uk/1b', publishedAt: '2026-12-12T08:55:00Z' },
     { topic: 'sports', region: 'world', title: 'Premier League transfer gossip: club targets midfielder', link: 'https://bbc.co.uk/2', publishedAt: '2026-12-12T08:40:00Z' },
     { topic: 'all', region: 'africa', title: 'Central Bank announces interest rate hike to curb inflation in Congo', link: 'https://bbc.co.uk/3', publishedAt: '2026-12-12T08:30:00Z' },
     { topic: 'all', region: 'world', title: 'UN summit reaches ceasefire agreement after regional conflict talks', link: 'https://bbc.co.uk/4', publishedAt: '2026-12-12T08:20:00Z' },
     { topic: 'all', region: 'world', title: 'United Nations summit agrees on regional conflict ceasefire deal', link: 'https://bbc.co.uk/5', publishedAt: '2026-12-12T08:10:00Z' },
+    { topic: 'all', region: 'world', title: 'IMF warns global trade tariffs could slow economic growth', link: 'https://bbc.co.uk/6', publishedAt: '2026-12-12T08:05:00Z' },
+    { topic: 'all', region: 'world', title: 'Earthquake magnitude 7.1 triggers tsunami warning across coast', link: 'https://bbc.co.uk/7', publishedAt: '2026-12-12T08:00:00Z' },
   ];
 
   const filtered = scoreAndFilterWorldLiveItems(raw, 'all', 'world', now);
-  assert.equal(filtered.length, 2);
-  assert.deepEqual(filtered.map((item) => item.link), ['https://bbc.co.uk/4', 'https://bbc.co.uk/3']);
+  assert.equal(filtered.length, 4);
+  assert.deepEqual(
+    filtered.map((item) => item.link),
+    ['https://bbc.co.uk/4', 'https://bbc.co.uk/3', 'https://bbc.co.uk/7', 'https://bbc.co.uk/6']
+  );
+  assert.ok(!filtered.some((item) => item.link === 'https://bbc.co.uk/1b'));
   assert.ok(filtered[0].importanceScore >= filtered[1].importanceScore);
   assert.ok(filtered[0].relevanceReason);
 });

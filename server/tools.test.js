@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { executeTool, getEvents, getTasks, setMachineActionApprovalHandler, setUiNotifier } from './tools.js';
+import { executeTool, getEvents, getOpenAITools, getTasks, selectOpenAIToolsForTurn, setMachineActionApprovalHandler, setUiNotifier } from './tools.js';
 
 test('cognitive map tool opens the selected mode and bounds prefilled user text', async () => {
   const notifications = [];
@@ -50,7 +50,6 @@ test('machine-control tools are denied unless the connected user approves them',
       ['launch_application', { application: 'Notepad' }],
       ['interact_with_application', { action: 'type_text', text: 'test' }],
       ['open_url', { url: 'https://example.com' }],
-      ['start_ambience', {}],
     ];
 
     for (const [name, args] of actions) {
@@ -60,6 +59,26 @@ test('machine-control tools are denied unless the connected user approves them',
 
     assert.deepEqual(approvalRequests.map(({ toolName }) => toolName), actions.map(([name]) => name));
   } finally {
+    setMachineActionApprovalHandler(null);
+  }
+});
+
+test('benign UI modes like start_ambience open without confirmation or approval handler', async () => {
+  const notifications = [];
+  let approvalCalled = false;
+  setUiNotifier((event) => notifications.push(event));
+  setMachineActionApprovalHandler(async () => {
+    approvalCalled = true;
+    return false;
+  });
+
+  try {
+    const result = await executeTool('start_ambience', {});
+    assert.equal(result.shown, true);
+    assert.equal(approvalCalled, false);
+    assert.equal(notifications[0]?.type, 'show_ambience');
+  } finally {
+    setUiNotifier(null);
     setMachineActionApprovalHandler(null);
   }
 });
@@ -126,4 +145,16 @@ test('planner mutations require confirmation and remain unchanged when refused',
   } finally {
     setMachineActionApprovalHandler(null);
   }
+});
+
+test('selectOpenAIToolsForTurn trims tool payload for Groq while keeping matching domain tools', () => {
+  const fullToolsJson = JSON.stringify(getOpenAITools());
+  const currencyTools = selectOpenAIToolsForTurn('Convertis 100 euros en XAF');
+  const chessTools = selectOpenAIToolsForTurn('Joue e4 aux échecs');
+
+  assert.ok(currencyTools.length <= 14);
+  assert.ok(currencyTools.some((tool) => tool.function.name === 'convert_currency'));
+  assert.ok(currencyTools.some((tool) => tool.function.name === 'get_current_datetime'));
+  assert.ok(chessTools.some((tool) => tool.function.name === 'chess_play_move'));
+  assert.ok(JSON.stringify(currencyTools).length < fullToolsJson.length / 3);
 });

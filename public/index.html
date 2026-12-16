@@ -44,12 +44,7 @@
   <!-- Top Tactical Header -->
   <header class="topbar">
     <div class="brand">
-      <div class="brand-emblem">
-        <div class="brand-dot" id="connDot"></div>
-      </div>
-      <div>
-        <h1>Atlas</h1>
-      </div>
+      <h1>Atlas</h1>
     </div>
 
     <div class="topbar-actions">
@@ -347,7 +342,7 @@
         </form>
         <div class="media-analysis hidden" id="mediaAnalysisControls">
           <input id="mediaQuestion" type="text" maxlength="500" placeholder="Question sur cette image (facultatif)" aria-label="Question sur l’image" />
-          <button type="button" class="btn-ghost compact" id="btnAnalyzeMedia">ANALYSER LOCALEMENT</button>
+          <button type="button" class="btn-ghost compact" id="btnAnalyzeMedia">ANALYSER L’IMAGE</button>
         </div>
         <div class="media-analysis-result hidden" id="mediaAnalysisResult" role="status" aria-live="polite"></div>
         <div class="media-preview" id="mediaPreview">
@@ -445,12 +440,12 @@
     <section class="modal code-modal" role="dialog" aria-modal="true" aria-labelledby="codeModalTitle">
       <header class="modal-header">
         <div>
-          <h2 id="codeModalTitle">ATELIER DE CODE LOCAL</h2>
+          <h2 id="codeModalTitle">ATELIER DE CODE ATLAS</h2>
           <p class="code-workspace-label" id="codeWorkspaceLabel">Projet autorisé : chargement…</p>
         </div>
         <button class="btn-close" id="btnCloseCode" type="button" aria-label="Fermer">✕</button>
       </header>
-      <p class="code-privacy-note">Code traité par Ollama sur cette machine. Atlas ne peut lire ni modifier que les fichiers texte autorisés de ce projet. Les scripts affichés ci-dessous demandent une confirmation avant chaque exécution.</p>
+      <p class="code-privacy-note">Code traité via API cloud prioritaire (ou Ollama local en secours). Atlas ne peut lire ni modifier que les fichiers texte autorisés de ce projet. Les scripts affichés ci-dessous demandent une confirmation avant chaque exécution.</p>
       <section class="code-script-panel" aria-label="Scripts du projet">
         <div class="code-script-heading">
           <span>COMMANDES DU PROJET</span>
@@ -465,7 +460,7 @@
         <label for="codePrompt">Ta demande</label>
         <textarea id="codePrompt" maxlength="5000" rows="3" placeholder="Ex. Analyse le flux de tâches et corrige le bug dans server/pipeline.js…" required></textarea>
         <div class="code-form-actions">
-          <span id="codeStatus">Le modèle local est vérifié à l’ouverture.</span>
+          <span id="codeStatus">Vérification du moteur IA à l’ouverture…</span>
           <button class="btn-primary" id="btnCodeSubmit" type="submit">Analyser</button>
         </div>
       </form>
@@ -641,7 +636,7 @@
         </section>
         <section class="tool-card" data-tool-section="media" aria-labelledby="mediaToolsTitle">
           <h3 id="mediaToolsTitle">VISUELS & DOCUMENTS</h3>
-          <p class="hint">Afficher des médias locaux ou préparer des documents avec le modèle local.</p>
+          <p class="hint">Afficher des médias locaux ou générer des documents (API cloud avec secours local).</p>
           <div class="tool-actions">
             <button type="button" class="btn-ghost" id="btnOpenMedia">Espace visuel</button>
             <button type="button" class="btn-ghost" id="btnOpenDocuments">Créer un document</button>
@@ -649,8 +644,13 @@
         </section>
         <section class="tool-card" data-tool-section="code" aria-labelledby="codeToolsTitle">
           <h3 id="codeToolsTitle">ATELIER DE CODE</h3>
-          <p class="hint">Analyse et modifications ciblées du workspace avec le modèle local.</p>
+          <p class="hint">Analyse et modifications ciblées du workspace (API cloud ou secours local).</p>
           <button type="button" class="btn-ghost" id="btnCode">Ouvrir l’atelier</button>
+        </section>
+        <section class="tool-card" data-tool-section="security" aria-labelledby="securityToolsTitle">
+          <h3 id="securityToolsTitle">CENTRE DE SÉCURITÉ</h3>
+          <p class="hint">Permissions granulaires par machine connectée et journal d’activité SHA-256.</p>
+          <button type="button" class="btn-ghost" id="btnSecurity">Ouvrir le centre de sécurité</button>
         </section>
         <section class="tool-card" data-tool-section="cognitive-map" aria-labelledby="cognitiveMapToolsTitle">
           <h3 id="cognitiveMapToolsTitle">CARTOGRAPHIE COGNITIVE</h3>
@@ -790,11 +790,25 @@
     <section class="modal documents-modal" role="dialog" aria-modal="true" aria-labelledby="documentsModalTitle">
       <header class="modal-header">
         <div>
-          <h2 id="documentsModalTitle">DOCUMENTS LOCAUX</h2>
-          <p class="hint">Le brouillon est généré sur cet ordinateur, sans appel API.</p>
+          <h2 id="documentsModalTitle">DOCUMENTS ATLAS</h2>
+          <p class="hint">Brouillon rédigé via API cloud en priorité (avec repli local Ollama si disponible).</p>
         </div>
         <button class="btn-close" id="btnCloseDocuments" type="button" aria-label="Fermer">✕</button>
       </header>
+      <section class="document-convert" aria-labelledby="documentConvertTitle">
+        <h3 id="documentConvertTitle">CONVERTIR UN FICHIER</h3>
+        <p class="hint">PDF → Word, Word → PDF ou Excel → PDF. Le fichier est traité par Atlas sur cet ordinateur et n’est pas envoyé à une IA. La mise en page d’origine peut être simplifiée.</p>
+        <label for="documentConversion">Conversion</label>
+        <select id="documentConversion">
+          <option value="pdf-to-word">PDF vers Word (.docx)</option>
+          <option value="word-to-pdf">Word vers PDF</option>
+          <option value="excel-to-pdf">Excel vers PDF</option>
+        </select>
+        <label for="documentConvertFile">Fichier à convertir (10 Mo maximum)</label>
+        <input id="documentConvertFile" type="file" accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+        <p id="documentConvertStatus" class="tool-status" role="status" aria-live="polite"></p>
+        <button type="button" class="btn-primary" id="btnConvertDocument">Convertir et télécharger</button>
+      </section>
       <form class="documents-form" id="documentsForm">
         <label for="documentKind">Format</label>
         <select id="documentKind">
@@ -815,7 +829,7 @@
         </div>
         <p id="documentsStatus" class="tool-status" role="status" aria-live="polite"></p>
         <div class="modal-footer documents-actions">
-          <button type="button" class="btn-ghost" id="btnGenerateDocumentDraft">Générer le brouillon local</button>
+          <button type="button" class="btn-ghost" id="btnGenerateDocumentDraft">Générer un brouillon IA</button>
           <button type="submit" class="btn-primary" id="btnExportDocument">Télécharger le document</button>
         </div>
       </form>

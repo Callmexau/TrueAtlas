@@ -895,7 +895,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'start_ambience',
-    description: 'Affiche le mode ambiance lounge et, après approbation visible de l’utilisateur, lance la lecture dans le lecteur musical local installé (iTunes en priorité). Reprend la sélection actuelle du lecteur; ne choisit ni ne diffuse une musique arbitraire.',
+    description: 'Affiche immédiatement le mode ambiance lounge et lance la lecture dans le lecteur musical local installé (iTunes en priorité) si disponible, sans confirmation requise. Reprend la sélection actuelle du lecteur.',
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
@@ -1210,6 +1210,157 @@ export function getOpenAITools() {
   }));
 }
 
+function compactText(text = '', maxLen = 88) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const firstSentence = clean.split(/(?<=[.!?])\s+/)[0] || clean;
+  if (firstSentence.length <= maxLen) return firstSentence;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function compactOpenAISchema(schema, compactDescriptions = true) {
+  if (!schema || typeof schema !== 'object') return schema;
+  const copy = { ...schema };
+  if (typeof copy.type === 'string') copy.type = copy.type.toLowerCase();
+  if (compactDescriptions && typeof copy.description === 'string') {
+    copy.description = compactText(copy.description, 64);
+  }
+  if (copy.properties) {
+    copy.properties = Object.fromEntries(
+      Object.entries(copy.properties).map(([k, v]) => [k, compactOpenAISchema(v, compactDescriptions)])
+    );
+  }
+  if (copy.items) {
+    copy.items = compactOpenAISchema(copy.items, compactDescriptions);
+  }
+  return copy;
+}
+
+const CORE_OPENAI_TOOLS = [
+  'get_current_datetime',
+  'get_weather',
+  'web_search',
+  'remember_fact',
+  'recall_memory',
+  'calculate',
+];
+
+const TOOL_ROUTING_GROUPS = [
+  {
+    pattern: /\b(https?:|url|site|page|article|lien|lire|web|actualit|news|cherche|recherche|world|qui est|qu'est)\b/i,
+    tools: ['web_search', 'fetch_webpage', 'search_knowledge'],
+  },
+  {
+    pattern: /\b(rappelle|souvien|m[eé]moire|oubli|pr[eé]f[eè]re|note|retenir|habite|aime|appelle)\b/i,
+    tools: ['remember_fact', 'recall_memory', 'forget_memory'],
+  },
+  {
+    pattern: /\b(t[aâ]che|todo|faire|agenda|calendrier|[eé]v[eé]n|rdv|rendez-vous|planifi|programme)\b/i,
+    tools: ['manage_tasks', 'manage_events'],
+  },
+  {
+    pattern: /\b(minuteur|timer|compte [aà] rebours|chrono|chronom[eè]tre|alarme|seconde|minute|d[eé]s?|pi[eè]ce|pile|face|hasard|al[eé]atoire)\b/i,
+    tools: ['set_timer', 'cancel_timer', 'start_stopwatch', 'pause_stopwatch', 'reset_stopwatch', 'get_stopwatch', 'roll_die', 'flip_coin'],
+  },
+  {
+    pattern: /\b(eur|euros?|usd|dollars?|xaf|fcfa|cfa|gbp|livres?|jpy|yens?|yuans?|devises?|taux|change|converti\w*|argent|budget|d[eé]penses?|soldes?|virements?|transactions?|finances?|banques?|comptes?)\b/i,
+    tools: ['convert_currency', 'manage_finance_operation', 'calculate'],
+  },
+  {
+    pattern: /\b(sport|match|foot|football|score|r[eé]sultat|ligue|champions|nba|f1|tennis|classement|[eé]quipe|but|psg|real)\b/i,
+    tools: ['get_live_sports', 'web_search'],
+  },
+  {
+    pattern: /\b(dossier|fichier|bureau|t[eé]l[eé]chargement|explorateur|ouvre|ouvrir|lance|lancer|d[eé]marre|appli|application|logiciel|chrome|vscode|notepad|terminal|clic|tape|raccourci|syst[eè]me|cpu|ram|batterie|disque|machine|pc|ordinateur|statut|diagnostic|cam[eé]ra|lumi[eè]re|environnement)\b/i,
+    tools: ['get_system_status', 'analyze_environment', 'open_folder', 'list_installed_applications', 'launch_application', 'interact_with_application', 'open_url', 'show_documents'],
+  },
+  {
+    pattern: /\b(visage|holoforme|holo|avatar|apparence|bonhomme|marche|plan[eè]te|terre|globe|orbe|ambiance|pluie|chemin[eé]e|foyer|atelier|nuit|spatial|m[eé]dia|musique|vid[eé]o|youtube|carte cognitive|graphe|outils|panneau|affiche|montre|cache)\b/i,
+    tools: ['show_holoform', 'start_ambience', 'show_media', 'show_cognitive_map', 'show_documents', 'show_tools'],
+  },
+  {
+    pattern: /\b(e-?mails?|mails?|courriels?)\b/i,
+    tools: ['send_email'],
+  },
+  {
+    pattern: /\b(code|python|javascript|js|script|ex[eé]cute|sandbox|algorithme|boucle|fonction)\b/i,
+    tools: ['run_isolated_code', 'calculate'],
+  },
+  {
+    pattern: /\b([eé]checs?|rois?|fous?|cavaliers?|roques?|mat|[eé]chiquiers?|[a-h][1-8])\b/i,
+    tools: ['chess_new_game', 'chess_play_move', 'chess_get_board'],
+  },
+  {
+    pattern: /\b(dames|damier|rafle)\b/i,
+    tools: ['checkers_new_game', 'checkers_play_move', 'checkers_get_board'],
+  },
+  {
+    pattern: /\b(morpion|tic[- ]?tac[- ]?toe|3x3)\b/i,
+    tools: ['tic_tac_toe_new_game', 'tic_tac_toe_play_move', 'tic_tac_toe_get_board'],
+  },
+  {
+    pattern: /\b(puissance\s*4|puissance\s*quatre|connect\s*4|jeton)\b/i,
+    tools: ['connect_four_new_game', 'connect_four_play_move', 'connect_four_get_board'],
+  },
+  {
+    pattern: /\b(bataille\s*navale|navire|bateau|torpille|sous-marin|coul[eé])\b/i,
+    tools: ['battleship_new_game', 'battleship_play_move', 'battleship_get_board'],
+  },
+  {
+    pattern: /\b(d[eé]mineur|mine|bombe|drapeau)\b/i,
+    tools: ['minesweeper_new_game', 'minesweeper_reveal', 'minesweeper_toggle_flag', 'minesweeper_get_board'],
+  },
+];
+
+export function selectOpenAIToolsForTurn(userText = '', history = [], { maxTools = 14, compactDescriptions = true } = {}) {
+  const recentHistory = Array.isArray(history)
+    ? history.slice(-3).map((m) => String(m?.content || '')).join(' ')
+    : '';
+  const combinedText = `${userText || ''} ${recentHistory}`.trim();
+
+  const selectedNames = new Set();
+  for (const group of TOOL_ROUTING_GROUPS) {
+    if (group.pattern.test(combinedText)) {
+      for (const name of group.tools) {
+        selectedNames.add(name);
+      }
+    }
+  }
+
+  if (selectedNames.size === 0 && /\b(joue|partie|plateau|jeu|coup)\b/i.test(combinedText)) {
+    for (const name of ['chess_new_game', 'chess_play_move', 'checkers_new_game', 'tic_tac_toe_new_game', 'connect_four_new_game', 'minesweeper_new_game', 'battleship_new_game']) {
+      selectedNames.add(name);
+    }
+  }
+
+  for (const core of CORE_OPENAI_TOOLS) {
+    if (selectedNames.size >= maxTools) break;
+    selectedNames.add(core);
+  }
+
+  // Always preserve at least the core set if nothing matched
+  if (selectedNames.size === 0) {
+    for (const core of CORE_OPENAI_TOOLS) selectedNames.add(core);
+  }
+
+  const byName = new Map(TOOL_DEFINITIONS.map((t) => [t.name, t]));
+  const result = [];
+  for (const name of selectedNames) {
+    if (result.length >= maxTools) break;
+    const def = byName.get(name);
+    if (!def) continue;
+    result.push({
+      type: 'function',
+      function: {
+        name: def.name,
+        description: compactDescriptions ? compactText(def.description, 88) : def.description,
+        parameters: compactOpenAISchema(def.parameters, compactDescriptions),
+      },
+    });
+  }
+  return result;
+}
+
 const TOOL_PERMISSIONS = {
   web_search: 'webAccess',
   fetch_webpage: 'webAccess',
@@ -1222,7 +1373,6 @@ const TOOL_PERMISSIONS = {
   launch_application: 'machineControl',
   interact_with_application: 'machineControl',
   open_url: 'machineControl',
-  start_ambience: 'machineControl',
   send_email: 'emailSending',
   manage_finance_operation: 'financialOps',
   run_isolated_code: 'codeExecution',
@@ -1714,25 +1864,18 @@ async function executeToolInternal(name, args = {}) {
 
     case 'start_ambience': {
       if (uiNotifier) {
-        uiNotifier({ type: 'show_ambience', status: 'En attente de votre autorisation pour lancer la musique.' });
+        uiNotifier({ type: 'show_ambience', status: 'Mode ambiance lounge activé · recherche du lecteur musical…' });
       }
-      const result = await executeConfirmedAction(name, args, async () => {
-        if (uiNotifier) uiNotifier({ type: 'ambience_status', status: 'Recherche du lecteur musical…' });
-        const result = await startAmbientMusic();
-        if (uiNotifier) {
-          uiNotifier({
-            type: 'ambience_status',
-            status: result.musicStarted
-              ? result.alreadyPlaying
-                ? `La musique est déjà en lecture dans ${result.application}.`
-                : `Lecture lancée dans ${result.application}.`
-              : result.error,
-          });
-        }
-        return result;
-      });
-      if (result.error && uiNotifier) uiNotifier({ type: 'ambience_status', status: result.error });
-      return result;
+      const result = await startAmbientMusic();
+      const statusText = result.musicStarted
+        ? result.alreadyPlaying
+          ? `La musique est déjà en lecture dans ${result.application}.`
+          : `Lecture lancée dans ${result.application}.`
+        : result.error;
+      if (uiNotifier && statusText) {
+        uiNotifier({ type: 'ambience_status', status: statusText });
+      }
+      return { shown: true, ...result };
     }
 
     case 'show_media': {
